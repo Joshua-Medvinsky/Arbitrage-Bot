@@ -6,7 +6,7 @@ taken from our own constant, never from the RPC, so a signature produced here is
 if the RPC were misreporting its chain id.
 
 Real-network signing requires ALL of: mode == "live", ``ARBBOT_LIVE`` == LIVE_OPT_IN_PHRASE, the RPC reporting
-Base's chain id, the trade under ``max_borrow_usd``, and cumulative realised PnL above ``-max_loss_usd``.
+Base's chain id, the trade under ``live_max_borrow_usd``, and cumulative realised PnL above ``-max_loss_usd``.
 """
 
 from __future__ import annotations
@@ -52,6 +52,20 @@ def allowed_signing_chain_id(settings: Settings, rpc_chain_id: int, rpc_url: str
     return LOCAL_CHAIN_ID
 
 
+def check_live_caps(settings: Settings, borrow_usd: float | None, cumulative_pnl_usd: float) -> None:
+    """Per-trade cap and cumulative-loss kill switch for real networks. Raises SendGuardError, never signs."""
+    if borrow_usd is None:
+        raise SendGuardError("live cap: this borrow has no USD price, so its size cannot be bounded")
+    if borrow_usd > settings.live_max_borrow_usd:
+        raise SendGuardError(
+            f"live cap: borrow ${borrow_usd:,.2f} exceeds live_max_borrow_usd ${settings.live_max_borrow_usd:,.2f}"
+        )
+    if cumulative_pnl_usd <= -settings.max_loss_usd:
+        raise SendGuardError(
+            f"live kill switch: cumulative PnL ${cumulative_pnl_usd:,.2f} is at or below -${settings.max_loss_usd:,.2f}"
+        )
+
+
 @dataclass(frozen=True)
 class SentTx:
     tx_hash: str
@@ -72,14 +86,6 @@ class Sender:
     def address(self) -> ChecksumAddress:
         return checksum(self.account.address)
 
-    def _check_live_caps(self, borrow_usd: float | None, cumulative_pnl_usd: float) -> None:
-        if not live_enabled(self.settings):
-            return
-        if borrow_usd is None or borrow_usd > self.settings.max_borrow_usd:
-            raise SendGuardError(f"live cap: borrow ${borrow_usd} exceeds max_borrow_usd")
-        if cumulative_pnl_usd <= -self.settings.max_loss_usd:
-            raise SendGuardError("live kill switch: cumulative loss limit reached")
-
     def send(
         self,
         to: str,
@@ -94,7 +100,8 @@ class Sender:
         allowed = allowed_signing_chain_id(self.settings, self.chain.chain_id, self.chain.rpc_urls)
         if allowed != self.sign_chain_id:
             raise SendGuardError("signing chain changed since start-up")
-        self._check_live_caps(borrow_usd, cumulative_pnl_usd)
+        if self.sign_chain_id != LOCAL_CHAIN_ID:  # anything that is not our own anvil is capped
+            check_live_caps(self.settings, borrow_usd, cumulative_pnl_usd)
 
         nonce = self.chain.w3.eth.get_transaction_count(self.address, "pending")
         priority = self.settings.priority_fee_wei

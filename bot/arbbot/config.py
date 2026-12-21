@@ -5,11 +5,12 @@ Importing this module has no side effects (no directories created, no network).
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import Field, SecretStr
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import AliasChoices, Field, SecretStr, field_validator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -37,13 +38,19 @@ Mode = Literal["scenario", "fork", "paper", "live"]
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_prefix="ARBBOT_", env_file=".env", extra="ignore")
+    model_config = SettingsConfigDict(
+        env_prefix="ARBBOT_", env_file=".env", extra="ignore", populate_by_name=True
+    )
 
     mode: Mode = "paper"
     network: Literal["base", "local"] = "base"
-    #: Explicit RPC. ``BASE_RPC_URL`` (no prefix) is also honoured, see :func:`load_settings`.
-    rpc_url: str | None = None
-    rpc_urls: list[str] = Field(default_factory=lambda: list(DEFAULT_BASE_RPC_URLS))
+    #: One explicit RPC; overrides the list. ``BASE_RPC_URL`` works too, from the environment or ``.env``.
+    rpc_url: str | None = Field(default=None, validation_alias=AliasChoices("ARBBOT_RPC_URL", "BASE_RPC_URL"))
+    #: Ordered candidates for rpc-probe: comma-separated or a JSON list.
+    rpc_urls: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: list(DEFAULT_BASE_RPC_URLS),
+        validation_alias=AliasChoices("ARBBOT_RPC_URLS", "BASE_RPC_URLS"),
+    )
     registry_path: Path | None = None
     db_path: Path = REPO_ROOT / "data" / "arbbot.sqlite"
 
@@ -71,6 +78,10 @@ class Settings(BaseSettings):
     gas_limit_multiplier: float = 1.25
 
     # --- live-mode caps (inactive unless ``live`` opt-in is set) -------------------------------------------
+    #: Largest single borrow the sender will sign for on a real network. Separate from ``max_borrow_usd`` (the
+    #: optimiser's search bound), so the simulation default can never double as a real-funds limit.
+    live_max_borrow_usd: float = 1_000.0
+    #: Kill switch: no more sends once cumulative realised net PnL is at or below minus this.
     max_loss_usd: float = 25.0
 
     # --- fork ----------------------------------------------------------------------------------------------
@@ -78,6 +89,25 @@ class Settings(BaseSettings):
 
     # --- engine --------------------------------------------------------------------------------------------
     poll_interval_s: float = 1.0
+
+    @field_validator("rpc_urls", mode="before")
+    @classmethod
+    def _split_urls(cls, v: object) -> object:
+        if isinstance(v, str):
+            return (
+                json.loads(v)
+                if v.lstrip().startswith("[")
+                else [u.strip() for u in v.split(",") if u.strip()]
+            )
+        return v
+
+    @property
+    def borrow_cap_usd(self) -> float:
+        """Upper bound for the size optimiser. In live mode it stays just under what the sender would sign, so
+        float rounding in the USD conversion cannot push a maximum-size trade over the cap."""
+        if self.mode != "live":
+            return self.max_borrow_usd
+        return min(self.max_borrow_usd, self.live_max_borrow_usd * 0.999)
 
     def public_view(self) -> dict[str, object]:
         """Settings safe to show in the dashboard: no key, no RPC URLs (they can embed API keys)."""
@@ -92,16 +122,12 @@ class Settings(BaseSettings):
             "min_pool_liquidity_usd": self.min_pool_liquidity_usd,
             "priority_fee_wei": self.priority_fee_wei,
             "gas_limit_multiplier": self.gas_limit_multiplier,
+            "live_max_borrow_usd": self.live_max_borrow_usd,
             "max_loss_usd": self.max_loss_usd,
             "poll_interval_s": self.poll_interval_s,
         }
 
 
 def load_settings(**overrides: object) -> Settings:
-    """Build settings, honouring the conventional un-prefixed ``BASE_RPC_URL`` as well."""
-    import os
-
-    settings = Settings(**overrides)  # type: ignore[arg-type]
-    if settings.rpc_url is None and os.environ.get("BASE_RPC_URL"):
-        settings.rpc_url = os.environ["BASE_RPC_URL"]
-    return settings
+    """Settings from the environment and ``.env``, with explicit ``overrides`` winning."""
+    return Settings(**overrides)  # type: ignore[arg-type]

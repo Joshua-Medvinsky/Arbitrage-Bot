@@ -374,7 +374,7 @@ class Engine:
 
         # ---- size
         lo = book.usd_to_token(s.min_borrow_usd, cycle.borrow) or 1
-        hi = book.usd_to_token(s.max_borrow_usd, cycle.borrow) or lo
+        hi = book.usd_to_token(s.borrow_cap_usd, cycle.borrow) or lo
         trade = optimise_size(cycle, self.quoter, lo, hi, self.premium_bps, block=block)
         base.update(amount=trade.amount, gross_profit=trade.gross_profit, premium=trade.premium)
         if trade.gross_profit <= 0:

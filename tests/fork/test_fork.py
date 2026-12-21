@@ -16,7 +16,7 @@ from web3 import Web3
 
 from arbbot import abis
 from arbbot.chain import Chain
-from arbbot.config import DEFAULT_FORK_BLOCK, load_settings
+from arbbot.config import load_settings
 from arbbot.doctor import run_doctor
 from arbbot.engine import Engine, EngineContext
 from arbbot.registry import load_registry
@@ -25,7 +25,7 @@ from arbbot.store import Store
 pytestmark = pytest.mark.fork
 
 RPC = os.environ.get("BASE_RPC_URL")
-FORK_BLOCK = int(os.environ.get("ARBBOT_FORK_BLOCK", DEFAULT_FORK_BLOCK))
+FORK_BLOCK = load_settings().fork_block
 
 if not RPC:
     pytest.skip(

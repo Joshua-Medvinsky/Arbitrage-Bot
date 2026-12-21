@@ -22,9 +22,9 @@ logs/
 *.db
 
 # Foundry
-contracts/out/
-contracts/cache/
-contracts/broadcast/
+out/
+cache/
+broadcast/
 
 # Node / frontend
 node_modules/

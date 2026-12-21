@@ -1,7 +1,9 @@
 # arbbot: one entry point for every tier. `make verify` is the full local gate (also run by CI).
-# Requires: uv, Node >= 20 (npm), Foundry (forge/anvil/cast). See docs/TESTING.md.
+# Requires: uv, Node 24 (npm), Foundry (forge/anvil/cast). See docs/TESTING.md.
 
 SHELL := /bin/bash
+# macOS ships GNU Make 3.81, which ignores .SHELLFLAGS: any recipe that chains commands on one line must start
+# with `set -euo pipefail` itself, or a failure in the middle is lost.
 .SHELLFLAGS := -eu -o pipefail -c
 .DEFAULT_GOAL := help
 
@@ -43,16 +45,15 @@ test: build  ## forge tests (non-fork) + python unit and integration tests
 	$(PYTEST) tests/unit tests/integration
 
 e2e: build  ## hermetic end-to-end scenarios 1-9 (local anvil, no network; 9 = API + Playwright)
-	$(PYTEST) tests/e2e -m e2e
+	$(PYTEST) tests/e2e -m e2e -s
 
 e2e-fork: build  ## Base-fork tests (real Aave/Uniswap/Aerodrome) via a public RPC chosen by rpc-probe
-	@if url=$$($(PY) arbbot rpc-probe --print-url | tail -n 1) && [[ "$$url" == http* ]]; then \
-		echo "using $$url"; \
-		BASE_RPC_URL="$$url" $(KEEP_AWAKE) $(PYTEST) tests/fork -m fork -s; \
-		cd contracts && BASE_RPC_URL="$$url" FOUNDRY_PROFILE=fork $(KEEP_AWAKE) forge test; \
-	else \
-		echo "SKIPPED: rpc-probe found no healthy public Base endpoint (see output above)"; \
-	fi
+	@set -euo pipefail; \
+	probe=$$($(PY) arbbot rpc-probe --print-url) || { \
+		echo "$$probe"; echo "NOT RUN: no healthy public Base endpoint. This is a failure, not a pass."; exit 1; }; \
+	url=$$(tail -n 1 <<< "$$probe"); echo "using $$url"; export BASE_RPC_URL="$$url"; \
+	$(KEEP_AWAKE) $(PYTEST) tests/fork -m fork -s; \
+	cd contracts; FOUNDRY_PROFILE=fork $(KEEP_AWAKE) forge test
 
 paper:  ## follow live Base read-only for PAPER_S seconds (default 150); never signs
 	ARBBOT_PAPER_DURATION=$(PAPER_S) $(KEEP_AWAKE) $(PYTEST) tests/paper -m paper -s

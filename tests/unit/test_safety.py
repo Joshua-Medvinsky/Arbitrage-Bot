@@ -2,10 +2,20 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+from types import SimpleNamespace
+
 import pytest
 
 from arbbot.config import BASE_CHAIN_ID, LIVE_OPT_IN_PHRASE, LOCAL_CHAIN_ID, load_settings
-from arbbot.execution.sender import SendGuardError, allowed_signing_chain_id, live_enabled
+from arbbot.execution import sender as sender_mod
+from arbbot.execution.sender import (
+    Sender,
+    SendGuardError,
+    allowed_signing_chain_id,
+    check_live_caps,
+    live_enabled,
+)
 from arbbot.tokens import Token, TokenRegistry
 
 USDC = Token("0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", "USDC", 6)
@@ -79,3 +89,54 @@ def test_live_is_off_by_default() -> None:
     assert s.live is None
     assert not live_enabled(s)
     assert s.max_loss_usd > 0 and s.max_borrow_usd > 0
+
+
+# ------------------------------------------------------------------ live caps (pure checks: nothing is signed)
+def test_live_caps_refuse_oversized_unpriced_and_losing() -> None:
+    s = load_settings(live_max_borrow_usd=1_000, max_loss_usd=25)
+    check_live_caps(s, 1_000.0, -24.99)  # inside every limit
+    with pytest.raises(SendGuardError, match="exceeds live_max_borrow_usd"):
+        check_live_caps(s, 1_000.01, 0.0)
+    with pytest.raises(SendGuardError, match="no USD price"):
+        check_live_caps(s, None, 0.0)
+    with pytest.raises(SendGuardError, match="kill switch"):
+        check_live_caps(s, 10.0, -25.0)
+
+
+def test_sender_applies_live_caps_to_anything_that_is_not_local_anvil(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The caps must be wired into send(), before signing. The account and RPC here refuse to be used."""
+    sender = Sender.__new__(Sender)
+    sender.settings = load_settings(live_max_borrow_usd=1_000, max_loss_usd=25)
+    sender.sign_chain_id = BASE_CHAIN_ID
+    sender.chain = SimpleNamespace(chain_id=BASE_CHAIN_ID, rpc_urls=("http://unused.invalid",))  # type: ignore[assignment]
+    monkeypatch.setattr(sender_mod, "allowed_signing_chain_id", lambda *a: BASE_CHAIN_ID)
+    for borrow, pnl, why in ((5_000.0, 0.0, "exceeds"), (10.0, -30.0, "kill switch"), (None, 0.0, "no USD")):
+        with pytest.raises(SendGuardError, match=why):
+            sender.send("0x" + "11" * 20, b"", 21_000, 1, borrow_usd=borrow, cumulative_pnl_usd=pnl)
+
+
+def test_live_sizing_never_exceeds_the_live_cap() -> None:
+    assert load_settings(mode="live").borrow_cap_usd < load_settings().live_max_borrow_usd == 1_000
+    assert load_settings(mode="fork").borrow_cap_usd == load_settings().max_borrow_usd
+
+
+# ------------------------------------------------------------------ settings really come from where .env.example says
+def test_dotenv_and_unprefixed_rpc_names_are_honoured(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for k in ("BASE_RPC_URL", "BASE_RPC_URLS", "ARBBOT_RPC_URL", "ARBBOT_RPC_URLS", "ARBBOT_DB_PATH"):
+        monkeypatch.delenv(k, raising=False)
+    monkeypatch.chdir(tmp_path)
+    assert load_settings().rpc_url is None and len(load_settings().rpc_urls) == 5
+    (tmp_path / ".env").write_text(
+        "BASE_RPC_URL=http://one\nBASE_RPC_URLS=http://a, http://b\nARBBOT_DB_PATH=/x/y.sqlite\n"
+        "ARBBOT_FORK_BLOCK=123\nARBBOT_EXECUTOR_ADDRESS=0xabc\n"
+    )
+    s = load_settings()
+    assert (s.rpc_url, s.rpc_urls) == ("http://one", ["http://a", "http://b"])
+    assert (str(s.db_path), s.fork_block, s.executor_address) == ("/x/y.sqlite", 123, "0xabc")
+    assert load_settings(rpc_url="http://explicit").rpc_url == "http://explicit"
+    monkeypatch.setenv("ARBBOT_RPC_URLS", '["http://json"]')
+    assert load_settings().rpc_urls == ["http://json"]

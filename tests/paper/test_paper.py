@@ -32,7 +32,7 @@ def endpoints() -> list[str]:
     _, results = probe(urls, DEFAULT_FORK_BLOCK, stop_at_first=False)
     ok = [r.url for r in results if r.ok]
     if not ok:
-        pytest.skip(
+        pytest.fail(  # not a skip: "could not check" must never look like a pass
             "rpc-probe: every candidate Base endpoint failed:\n" + "\n".join(r.line() for r in results)
         )
     return ok
