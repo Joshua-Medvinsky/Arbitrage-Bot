@@ -103,7 +103,7 @@ docs/             ARCHITECTURE, TESTING, SAFETY, AUDIT (of the old code), DECISI
 
 ## Known limitations
 
-- **No evidence of profitability.** Paper runs against live Base recorded thousands of evaluated routes and zero `would_execute`. Simple two-pool gaps on Base's main pools appear to be closed within the block by faster bots. Competing would need lower latency (own node, Flashblocks, private submission), more venues and multi-hop routes. That is new work with unknown results. [docs/SAFETY.md §6](docs/SAFETY.md#6-what-going-live-would-take) lists what going live would take.
+- **No evidence of profitability.** Paper runs against live Base end with zero `would_execute`. The latest 150 s run covered 750 blocks and recorded 601 rejected opportunities, each with its reason. Simple two-pool gaps on Base's main pools appear to be closed within the block by faster bots. Competing would need lower latency (own node, Flashblocks, private submission), more venues and multi-hop routes. That is new work with unknown results. [docs/SAFETY.md §6](docs/SAFETY.md#6-what-going-live-would-take) lists what going live would take.
 - **Two-leg cycles only.** Aave is the only flash-loan source. Aerodrome Slipstream and Uniswap V4 are not supported.
 - **Aerodrome is tested only on the fork.** The hermetic chain has Uniswap V2 ×2 and V3.
 - **Reacts to included blocks.** It does not use Flashblocks preconfirmations.

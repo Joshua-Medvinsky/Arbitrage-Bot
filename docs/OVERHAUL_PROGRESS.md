@@ -14,4 +14,26 @@ Resume protocol: read this file, `docs/DECISIONS.md` and `git log --oneline` bef
 | 7. Mutation checks | done | 8 mutations, all killed. |
 | 8. Docs | done | README, ARCHITECTURE, TESTING, SAFETY, AUDIT, DECISIONS (D1–D23). |
 | 9. CI | done | `.github/workflows/ci.yml`: `make verify` on push/PR; fork + paper on push, dispatch and weekly. |
-| 10. Final verification & report | in progress | Fresh-clone `make verify` ×2, `make e2e-fork`, `make paper`, push, draft PR. |
+| 10. Final verification & report | done | See results below. Branch pushed; draft PR opened. |
+
+## Final results (2026-12-20, Base fork block 73,190,000)
+
+| Check | Result |
+|---|---|
+| `make verify` from a fresh clone of `origin/overhaul`, run 1 and run 2 | **pass / pass**. Lint and types clean; forge 16/16; unit + integration 45 passed; E2E 20 passed (scenarios 1–8 invariants and expectations, scenario 9 REST/WS + Playwright); 8/8 mutations killed. |
+| `make e2e-fork` (`rpc-probe` → `https://mainnet.base.org`) | **pass**. pytest 4/4: doctor, quote accuracy on 23 pools × 3 sizes exact, induced arbitrage, sender refusal. forge fork 5/5. |
+| `make paper` (150 s, live Base, read-only) | **pass**. 73 head updates covering 750 blocks (150 s of chain time) in 151 s; final lag 1.2 s; 42 RPC failovers; 601 opportunities, all `rejected` (`no_edge` 466, `liquidity_too_low` 115, `below_min_profit` 20); **0 `would_execute`, 0 signed**. |
+
+Fork induced arbitrage (real Aave pool and routers on the fork):
+
+```
+SUCCESS  route: USDC->WETH on Aerodrome 0.30% | WETH->USDC on UniswapV3 0.01%
+         size 85.395656 USDC | predicted 0.046028 | simulated 0.046028 | realized 0.046028 USDC | gas 459836 | net $0.04
+SUCCESS  route: WETH->USDC on UniswapV3 0.05% | USDC->WETH on Aerodrome 0.30%
+         size 2.579025 WETH | predicted 0.055982 | simulated 0.055982 | realized 0.055982 WETH | gas 459644 | net $84.30
+```
+
+Issues found during final verification, all fixed:
+- **Fresh-clone typecheck failure.** `@types/node` was undeclared. The working copy had been masked by a `node_modules` folder above the checkout.
+- **Non-reproducible gas.** Wall-clock anvil timestamps made `gasUsed` vary from run to run. The chain now runs on a fixed timeline (DECISIONS D20).
+- **Paper run suspended by macOS idle sleep.** The network targets now use `caffeinate`.
