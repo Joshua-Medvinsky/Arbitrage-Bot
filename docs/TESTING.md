@@ -136,16 +136,18 @@ The script first runs every test it will use, unmutated, and requires them all t
 - Run a subset with `scripts/mutation_check.py <name> …`.
 - List the mutations with `--list`.
 
-| Mutation | Change | Killed by |
+| Mutation | Change | Killed by (tests that fail with the mutation applied) |
 |---|---|---|
-| `cost_sign_flip` | Net profit adds gas instead of subtracting it | `tests/unit/test_strategy.py` net-profit tests, scenario `gap_below_costs` |
-| `cost_drop_l1_fee` | Gas cost drops the OP-stack L1 data fee | `tests/unit/test_strategy.py` gas-cost tests |
-| `initiator_check` | Callback no longer checks `initiator == address(this)` | forge `test_attack_*` (foreign flash loan) |
-| `lender_check` | Callback no longer checks `msg.sender == AAVE_POOL` | forge `test_attack_*` (direct callback, idle funds) |
-| `min_profit` | `minProfit` not enforced | forge `test_revertsWhenProfitBelowMinProfit`, `testFuzz_neverLosesFunds`, … |
-| `token_by_symbol` | Token identity falls back to `symbol()` | `tests/unit/test_safety.py::test_identify_uses_address_not_symbol`, scenario `spoofed_symbol` |
-| `sender_chain_guard` | Chain-id guard bypassed | `tests/unit/test_safety.py` guard tests, `tests/integration/test_local_chain.py` sender test |
-| `premium_rounding` | Premium rounded half-up instead of up | `tests/unit/test_math.py` premium vectors |
+| `cost_sign_flip` | Net profit adds gas instead of subtracting it | `test_strategy.py::test_net_profit_subtracts_costs`, `test_scenarios.py::test_expectations[gap_below_costs]` |
+| `cost_drop_l1_fee` | Gas cost drops the OP-stack L1 data fee | `test_strategy.py::test_gas_cost_includes_l2_and_l1` |
+| `initiator_check` | Callback no longer checks `initiator == address(this)` | forge `test_attack_foreignFlashLoanNamingExecutorIsRejected` |
+| `lender_check` | Callback no longer checks `msg.sender == AAVE_POOL` | forge `test_attack_directCallbackIsRejected`, `test_attack_directCallbackCannotSpendIdleFunds` |
+| `min_profit` | `minProfit` not enforced | forge `test_revertsWhenProfitBelowMinProfit` |
+| `token_by_symbol` | Token identity falls back to `symbol()` | `test_safety.py::test_identify_uses_address_not_symbol`, `test_scenarios.py::test_expectations[spoofed_symbol]` |
+| `sender_chain_guard` | Chain-id guard bypassed | `test_safety.py::test_guard_refuses_real_chain_ids[scenario/fork/live]`, `test_local_chain.py::test_sender_signs_local_chain_only_and_rechecks_every_send` |
+| `premium_rounding` | Premium rounded half-up instead of up | `test_math.py::test_flash_premium_matches_deployed_aave` (3 vectors, including 84,542,127 → 42,272 from the fork) |
+
+The script prints the "killed by" list itself.
 
 ## 2. `make e2e-fork`
 
@@ -172,7 +174,9 @@ The script first runs every test it will use, unmutated, and requires them all t
 - Zero executions, and only `rejected` or `would_execute` statuses.
 - The sender refuses chain 8453 in paper mode.
 
-**Expected result: nothing profitable.** No threshold is tuned to manufacture opportunities. See the results section below.
+**Expected result: nothing profitable.** No threshold is tuned to manufacture opportunities.
+
+The target wraps the run in `caffeinate -is` on macOS. Idle sleep suspends the process, and a suspended run misses minutes of blocks and fails the liveness assertions. `make e2e-fork` is wrapped the same way.
 
 ## Results
 

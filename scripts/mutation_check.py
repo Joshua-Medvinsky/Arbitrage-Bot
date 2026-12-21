@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import re
 import signal
 import subprocess
 import sys
@@ -24,7 +25,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-PY = [sys.executable, "-m", "pytest", "-q", "-x", "-p", "no:cacheprovider", "-W", "ignore"]
+PY = [sys.executable, "-m", "pytest", "-q", "-rf", "-p", "no:cacheprovider", "-W", "ignore"]
 FORGE = ["forge", "test"]
 
 
@@ -134,10 +135,20 @@ MUTATIONS = [
 ]
 
 
-def run(cmd: tuple[str, ...], cwd: str, quiet: bool = True) -> tuple[bool, str]:
+def run(cmd: tuple[str, ...], cwd: str) -> tuple[bool, str]:
     r = subprocess.run(cmd, cwd=ROOT / cwd, capture_output=True, text=True, timeout=1800)
-    out = (r.stdout + r.stderr).strip().splitlines()
-    return r.returncode == 0, "\n".join(out[-6:])
+    return r.returncode == 0, (r.stdout + r.stderr).strip()
+
+
+def tail(out: str, n: int = 6) -> str:
+    return "\n".join(out.splitlines()[-n:])
+
+
+def failing_tests(out: str) -> list[str]:
+    """Names of the tests that failed, from pytest's 'FAILED path::test' or forge's '[FAIL...] test()' lines."""
+    names = re.findall(r"^FAILED (\S+?)(?: - |$)", out, flags=re.M)
+    names += re.findall(r"^\[FAIL[^\]]*\] (\w+)\(", out, flags=re.M)
+    return list(dict.fromkeys(n.split("/")[-1] for n in names))
 
 
 def sha(p: Path) -> str:
@@ -183,9 +194,9 @@ def main() -> int:
 
     print("baseline: the guarding tests must pass on unmodified code")
     for cmd, cwd in sorted({(c, m.cwd) for m in chosen for c in m.tests}):
-        ok, tail = run(cmd, cwd)
+        ok, out = run(cmd, cwd)
         if not ok:
-            print(f"  BASELINE FAILS: {' '.join(cmd)}\n{tail}")
+            print(f"  BASELINE FAILS: {' '.join(cmd)}\n{tail(out)}")
             return 1
     print("  ok\n")
 
@@ -198,18 +209,20 @@ def main() -> int:
             path.write_text(src.replace(m.original, m.mutated, 1))
             touched_contracts |= m.file.endswith(".sol")
             t0 = time.time()
-            killed, tail = False, ""
+            killed, out, killers = False, "", []
             for cmd in m.tests:
-                ok, tail = run(cmd, m.cwd)
+                ok, out = run(cmd, m.cwd)
                 if not ok:
-                    killed = True
+                    killed, killers = True, failing_tests(out)
                     break
             path.write_bytes(originals[m.file])
             dt = time.time() - t0
             results.append((m, killed, dt))
             print(f"[{'KILLED ' if killed else 'SURVIVED'}] {m.name:20} {m.what}  ({dt:.1f}s)")
-            if not killed:
-                print("    tests still pass with this line broken:\n    " + tail.replace("\n", "\n    "))
+            if killed:
+                print(f"           killed by: {', '.join(killers) or '(see output: no test names parsed)'}")
+            else:
+                print("    tests still pass with this line broken:\n    " + tail(out).replace("\n", "\n    "))
     finally:
         restore()
         if touched_contracts:  # do not leave artifacts compiled from mutated source

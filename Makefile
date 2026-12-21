@@ -9,6 +9,9 @@ PY      := uv run --frozen
 PYTEST  := $(PY) pytest -p no:cacheprovider
 FRONT   := npm --prefix frontend
 PAPER_S ?= 150
+# macOS idle sleep suspends long network runs (paper mode then misses minutes of blocks). Hold it off for
+# the duration of those targets only; a no-op where caffeinate does not exist.
+KEEP_AWAKE := $(if $(shell command -v caffeinate 2>/dev/null),caffeinate -is,)
 
 .PHONY: help setup lint build test e2e e2e-fork paper mutation-check verify dev dev-ui doctor clean
 
@@ -45,14 +48,14 @@ e2e: build  ## hermetic end-to-end scenarios 1-9 (local anvil, no network; 9 = A
 e2e-fork: build  ## Base-fork tests (real Aave/Uniswap/Aerodrome) via a public RPC chosen by rpc-probe
 	@if url=$$($(PY) arbbot rpc-probe --print-url | tail -n 1) && [[ "$$url" == http* ]]; then \
 		echo "using $$url"; \
-		BASE_RPC_URL="$$url" $(PYTEST) tests/fork -m fork -s; \
-		cd contracts && BASE_RPC_URL="$$url" FOUNDRY_PROFILE=fork forge test; \
+		BASE_RPC_URL="$$url" $(KEEP_AWAKE) $(PYTEST) tests/fork -m fork -s; \
+		cd contracts && BASE_RPC_URL="$$url" FOUNDRY_PROFILE=fork $(KEEP_AWAKE) forge test; \
 	else \
 		echo "SKIPPED: rpc-probe found no healthy public Base endpoint (see output above)"; \
 	fi
 
 paper:  ## follow live Base read-only for PAPER_S seconds (default 150); never signs
-	ARBBOT_PAPER_DURATION=$(PAPER_S) $(PYTEST) tests/paper -m paper -s
+	ARBBOT_PAPER_DURATION=$(PAPER_S) $(KEEP_AWAKE) $(PYTEST) tests/paper -m paper -s
 
 mutation-check:  ## break each safety-critical line and require the tests to catch it
 	$(PY) python scripts/mutation_check.py
