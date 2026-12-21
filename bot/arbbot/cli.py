@@ -228,8 +228,9 @@ def main(argv: list[str] | None = None) -> int:
     s = sub.add_parser("api", help="serve the REST/WebSocket API (and the built dashboard)")
     s.add_argument("--db", default=str(REPO_ROOT / "data" / "arbbot.sqlite"))
     s.add_argument("--host", default="127.0.0.1")
-    s.add_argument("--port", type=int, default=8000)
-    s.add_argument("--static", help="serve a built dashboard (frontend/dist) at /")
+    s.add_argument("--port", type=int, default=8765)
+    s.add_argument("--static", default=str(REPO_ROOT / "frontend" / "dist"),
+                   help="built dashboard to serve at / (default: frontend/dist, if built)")
     s.set_defaults(fn=cmd_api)
 
     a = p.parse_args(argv)

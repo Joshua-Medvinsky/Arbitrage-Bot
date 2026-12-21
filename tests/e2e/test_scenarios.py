@@ -6,7 +6,7 @@ scenario-specific expectations declared in its YAML file.
 Tolerance for realized vs predicted profit is ZERO when no other transaction touched the route's pools
 earlier in the same block: V2 legs are quoted with an exact integer replica of UniswapV2Library.getAmountOut
 and V3 legs with the protocol's own QuoterV2 (it runs the real swap code and reverts), and the flash premium
-replicates Aave's percentMul rounding. Any difference would be a bug. When an earlier transaction in the
+replicates the deployed Aave pool's round-up (pinned by contracts/test/fork/BaseFork.t.sol). Any difference would be a bug. When an earlier transaction in the
 block did move those pools (the bot cannot see intra-block state), the contract's minProfit check is the
 guarantee, so we assert realized >= minProfit instead.
 """

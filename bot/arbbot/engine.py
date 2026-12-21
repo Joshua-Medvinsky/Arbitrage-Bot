@@ -113,6 +113,7 @@ class Engine:
             executor=self.ctx.executor,
             signer=self.ctx.sender.address if self.ctx.sender else None,
             started_at=time.time(),
+            config=self.settings.public_view(),
         )
         log.info("bootstrap: %d pools tracked, %d ignored, premium %d bps", len(self.pools), len(self.ignored_pools), self.premium_bps)
 

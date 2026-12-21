@@ -119,6 +119,35 @@ class Store:
         self._db.execute("PRAGMA journal_mode=WAL")
         self._db.executescript(SCHEMA)
 
+    @classmethod
+    def open_readonly(cls, path: Path | str) -> Store:
+        """A read-only handle (SQLite ``mode=ro``): the API can never write, by construction."""
+        self = cls.__new__(cls)
+        self.path = Path(path)
+        self._lock = threading.Lock()
+        self._db = sqlite3.connect(f"file:{self.path}?mode=ro", uri=True, check_same_thread=False)
+        self._db.row_factory = sqlite3.Row
+        return self
+
+    def realized_summary(self) -> list[dict[str, Any]]:
+        """Per borrow token: successful trades, reverted trades, realised profit (raw units, as text) and net USD."""
+        rows = self._db.execute(
+            "SELECT borrow_token, borrow_symbol, borrow_decimals, status, realized_profit, realized_net_usd "
+            "FROM executions WHERE status IN ('success','reverted')"
+        ).fetchall()
+        out: dict[str, dict[str, Any]] = {}
+        for r in rows:
+            d = out.setdefault(r["borrow_token"], {"token": r["borrow_token"], "symbol": r["borrow_symbol"],
+                                                   "decimals": r["borrow_decimals"], "success": 0, "reverted": 0,
+                                                   "realized_profit": 0, "net_usd": 0.0})
+            d["success" if r["status"] == "success" else "reverted"] += 1
+            if r["status"] == "success":
+                d["realized_profit"] += int(r["realized_profit"] or 0)
+            d["net_usd"] += float(r["realized_net_usd"] or 0.0)
+        for d in out.values():
+            d["realized_profit"] = str(d["realized_profit"])
+        return sorted(out.values(), key=lambda d: d["symbol"])
+
     def close(self) -> None:
         self._db.close()
 
@@ -211,12 +240,14 @@ class Store:
             self._db.execute(f"UPDATE executions SET {sets} WHERE tx_hash=?", (*f.values(), tx_hash))
 
     def executions(self, limit: int = 200, after_id: int = 0, status: str | None = None) -> list[dict[str, Any]]:
-        q = "SELECT * FROM executions WHERE id > ?"
+        """Newest first, with the route of the opportunity each execution came from."""
+        q = ("SELECT e.*, o.route AS route FROM executions e LEFT JOIN opportunities o ON o.id = e.opportunity_id "
+             "WHERE e.id > ?")
         args: list[Any] = [after_id]
         if status:
-            q += " AND status = ?"
+            q += " AND e.status = ?"
             args.append(status)
-        q += " ORDER BY id DESC LIMIT ?"
+        q += " ORDER BY e.id DESC LIMIT ?"
         args.append(limit)
         return [dict(r) for r in self._db.execute(q, args)]
 

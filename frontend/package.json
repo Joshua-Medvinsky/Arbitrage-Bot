@@ -1,51 +1,29 @@
 {
-  "name": "arbitrage-bot-frontend",
+  "name": "arbbot-dashboard",
   "private": true,
-  "version": "0.0.0",
+  "version": "2.0.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "dev:full": "concurrently --kill-others \"npm run backend\" \"npm run dev\"",
-    "backend": "cd .. && python socketio_server.py",
-    "build": "tsc && vite build",
-    "lint": "eslint . --ext ts,tsx --report-unused-disable-directives --max-warnings 0",
+    "build": "tsc --noEmit -p tsconfig.json && vite build",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "lint": "oxlint --deny-warnings src e2e",
     "preview": "vite preview",
-    "tauri": "tauri",
-    "tauri:dev": "tauri dev",
-    "tauri:dev-no-watch": "tauri dev --no-watch",
-    "tauri:build": "tauri build",
-    "mobile:dev": "cap run android",
-    "mobile:build": "npm run build && cap copy && cap open android",
-    "clean": "rimraf dist src-tauri/target node_modules/.vite"
+    "test:e2e": "playwright test",
+    "tauri": "tauri"
   },
   "dependencies": {
-    "axios": "^1.6.2",
-    "lucide-react": "^0.294.0",
-    "react": "^18.2.0",
-    "react-dom": "^18.2.0",
-    "recharts": "^2.8.0",
-    "socket.io-client": "^4.7.4"
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
   },
   "devDependencies": {
-    "@capacitor/android": "^5.5.0",
-    "@capacitor/cli": "^5.5.0",
-    "@capacitor/core": "^5.5.0",
-    "@capacitor/ios": "^5.5.0",
-    "@tauri-apps/api": "^1.5.0",
-    "@tauri-apps/cli": "^1.5.0",
-    "@types/react": "^18.2.43",
-    "@types/react-dom": "^18.2.17",
-    "@typescript-eslint/eslint-plugin": "^6.14.0",
-    "@typescript-eslint/parser": "^6.14.0",
-    "@vitejs/plugin-react": "^4.2.1",
-    "autoprefixer": "^10.4.16",
-    "concurrently": "^7.6.0",
-    "eslint": "^8.55.0",
-    "eslint-plugin-react-hooks": "^4.6.0",
-    "eslint-plugin-react-refresh": "^0.4.5",
-    "postcss": "^8.4.32",
-    "tailwindcss": "^3.3.6",
-    "typescript": "^5.2.2",
-    "vite": "^5.0.8"
+    "@playwright/test": "1.66.1",
+    "@tauri-apps/cli": "2.13.1",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "oxlint": "1.98.0",
+    "typescript": "7.1.2",
+    "vite": "8.4.4"
   }
 }

@@ -79,6 +79,23 @@ class Settings(BaseSettings):
     # --- engine --------------------------------------------------------------------------------------------
     poll_interval_s: float = 1.0
 
+    def public_view(self) -> dict[str, object]:
+        """Settings safe to show in the dashboard: no key, no RPC URLs (they can embed API keys)."""
+        return {
+            "mode": self.mode,
+            "network": self.network,
+            "live_enabled": self.mode == "live" and self.live == LIVE_OPT_IN_PHRASE,
+            "min_profit_usd": self.min_profit_usd,
+            "max_borrow_usd": self.max_borrow_usd,
+            "min_borrow_usd": self.min_borrow_usd,
+            "step_slippage_bps": self.step_slippage_bps,
+            "min_pool_liquidity_usd": self.min_pool_liquidity_usd,
+            "priority_fee_wei": self.priority_fee_wei,
+            "gas_limit_multiplier": self.gas_limit_multiplier,
+            "max_loss_usd": self.max_loss_usd,
+            "poll_interval_s": self.poll_interval_s,
+        }
+
 
 def load_settings(**overrides: object) -> Settings:
     """Build settings, honouring the conventional un-prefixed ``BASE_RPC_URL`` as well."""
