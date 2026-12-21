@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 
 import pytest
+from sim.oracle import USD_PRICE
 from sim.scenario import ScenarioResult, all_scenarios, run_scenario
 
 from arbbot import store as S
@@ -100,6 +101,35 @@ def test_invariants(name: str) -> None:
         if e["status"] == "reverted":
             assert int(e["realized_profit"]) == 0 and int(e["gas_cost_wei"]) > 0
 
+    # 8. gas in the DB is exactly the ETH that left the bot's account
+    assert r.bot_eth_spent_wei == sum(int(e["gas_cost_wei"]) for e in r.executions)
+
+    # 9. the net USD figure the dashboard shows agrees with a valuation made only from chain balances. The
+    #    bot prices with pool mids, which the whales move by up to ~8%; hence 10%, plus a cent of rounding.
+    units = {sym: 10 ** r.token_decimals[sym] for sym in r.bot_deltas}
+    chain_usd = sum(d / units[sym] * USD_PRICE[sym] for sym, d in r.bot_deltas.items())
+    chain_usd -= r.bot_eth_spent_wei / 1e18 * USD_PRICE["WETH"]
+    db_usd = sum(e["realized_net_usd"] for e in r.executions)
+    assert db_usd == pytest.approx(chain_usd, rel=0.10, abs=0.01)
+
+
+@pytest.mark.parametrize("name", SCENARIOS)
+def test_every_profitable_window_is_taken_or_rejected_with_a_reason(name: str) -> None:
+    """sim/oracle.py finds the windows from the protocols' own quotes; the engine must have a row for each."""
+    r = result(name)
+    rows: dict[tuple[str, str, str], list[dict]] = {}
+    for o in sorted(r.opportunities, key=lambda o: o["id"]):
+        buy, sell = (a.lower() for a in json.loads(o["pools"]))
+        rows.setdefault((o["borrow_token"].lower(), buy, sell), []).append(o)
+    for w in r.windows:
+        seen = [o for o in rows.get((w.borrow, w.buy, w.sell), []) if o["block"] <= w.block]
+        assert seen, f"engine never recorded this window: {w}"
+        # The liquidity floor is recorded once per route, not again every block while nothing changes.
+        assert seen[-1]["block"] == w.block or seen[-1]["reason"] == S.LIQUIDITY_TOO_LOW, (
+            f"window at block {w.block} has no row; latest for the route: {seen[-1]}"
+        )
+    assert len(r.windows) >= r.spec.expect.get("min_windows", 0), "the oracle saw too few windows"
+
 
 # ======================================================================================= expectations
 @pytest.mark.parametrize("name", SCENARIOS)
@@ -133,11 +163,13 @@ def test_expectations(name: str) -> None:
             if o["status"] == S.EXECUTED
         )
     if "detected_within_blocks" in x:
-        first_block = min(o["block"] for o in r.opportunities)
+        first_block = min(w.block for w in r.windows)  # when the gap appeared, not when we first noticed it
         first_exec = min(o["block"] for o in r.opportunities if o["status"] == S.EXECUTED)
         assert first_exec - first_block < x["detected_within_blocks"]
     if x.get("bot_token_deltas_zero"):
         assert all(v == 0 for v in r.bot_deltas.values())
+    if "max_loss_usd" in x:
+        assert 0 < r.bot_eth_spent_wei / 1e18 * USD_PRICE["WETH"] <= x["max_loss_usd"]
     if "revert_reason_any_of" in x:
         for e in r.reverted:
             assert any(k in (e["error"] or "") for k in x["revert_reason_any_of"]), e["error"]

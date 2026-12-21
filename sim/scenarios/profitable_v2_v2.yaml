@@ -9,4 +9,5 @@ pools:
 expect:
   min_executed: 1
   max_reverted: 0
+  min_windows: 1
   detected_within_blocks: 1

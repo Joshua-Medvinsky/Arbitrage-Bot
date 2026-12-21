@@ -24,3 +24,4 @@ actions:
 expect:
   min_executed: 3
   max_reverted: 0
+  min_windows: 10          # the oracle must really find windows, or the check above it proves nothing

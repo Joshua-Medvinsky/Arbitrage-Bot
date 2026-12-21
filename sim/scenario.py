@@ -30,6 +30,7 @@ from arbbot.registry import load_registry
 from arbbot.store import Store
 from sim.anvil import Anvil
 from sim.deploy import SimEnv, deploy_environment, deploy_extra_token
+from sim.oracle import Oracle, Window
 
 SCENARIO_DIR = Path(__file__).resolve().parent / "scenarios"
 log = logging.getLogger("arbbot.sim")
@@ -69,6 +70,7 @@ class ScenarioResult:
     executions: list[dict[str, Any]]
     pools: list[dict[str, Any]]
     token_symbols: dict[str, str]  # address(lower) -> symbol
+    token_decimals: dict[str, int]  # symbol -> decimals
     bot_deltas: dict[str, int]  # symbol -> on-chain balance change of the bot (owner) account
     bot_eth_spent_wei: int
     bot_txs_sent: int
@@ -78,6 +80,8 @@ class ScenarioResult:
     extra_tokens: dict[str, str]
     db_path: Path
     registry: dict[str, Any]
+    engine_blocks: list[int]  # blocks the runner handed to the engine, in order
+    windows: list[Window]  # profitable windows that existed at those blocks, per the independent oracle
     duration_s: float
 
     @property
@@ -208,6 +212,8 @@ def run_scenario(spec: ScenarioSpec | str, db_path: Path | None = None) -> Scena
             if act.get("type", "swap") == "swap":
                 env.prepare_swap(act["dex"], act["token_in"], act["amount"], act.get("actor", "whale"))
         attack_ctx = _prepare_attacks(env, spec.actions)
+        oracle = Oracle(env, spec.pools)
+        engine_blocks: list[int] = []
 
         bot = env.roles["bot"]
         allow = {sym: addr for sym, addr in env.tokens.items()}
@@ -236,11 +242,15 @@ def run_scenario(spec: ScenarioSpec | str, db_path: Path | None = None) -> Scena
                 attacks += _run_action(env, act, attack_ctx)
             block = node.mine()
             engine.on_block(block)
+            engine_blocks.append(block)
             for act in (a for a in spec.actions if a["tick"] == tick and a.get("phase") == "after_engine"):
                 attacks += _run_action(env, act, attack_ctx)
         block = node.mine()
         engine.on_block(block)
-        engine.reconcile(block)
+        engine_blocks.append(block)
+        node.mine()  # include anything sent in the last step, then settle it
+        engine.reconcile(env.w3.eth.block_number)
+        windows = [w for b in engine_blocks for w in oracle.windows(b)]
         node.set_automine(True)
 
         for a in attacks:
@@ -260,6 +270,7 @@ def run_scenario(spec: ScenarioSpec | str, db_path: Path | None = None) -> Scena
             executions=executions,
             pools=store.pools(),
             token_symbols={addr.lower(): sym for sym, addr in allow.items()},
+            token_decimals={sym: env.decimals[addr.lower()] for sym, addr in allow.items()},
             bot_deltas={sym: bot_after[sym] - bot_before[sym] for sym in allow},
             bot_eth_spent_wei=bot_eth_before - env.w3.eth.get_balance(bot),
             bot_txs_sent=env.w3.eth.get_transaction_count(bot) - nonce_before,
@@ -269,6 +280,8 @@ def run_scenario(spec: ScenarioSpec | str, db_path: Path | None = None) -> Scena
             extra_tokens=dict(env.extra_tokens),
             db_path=db_path,
             registry=env.registry,
+            engine_blocks=engine_blocks,
+            windows=windows,
             duration_s=time.time() - t0,
         )
         store.close()

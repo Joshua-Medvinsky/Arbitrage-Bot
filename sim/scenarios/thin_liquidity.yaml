@@ -12,4 +12,4 @@ expect:
   rejected_reasons_include: [liquidity_too_low]
   max_reverted: 0
   min_executed: 1
-  max_size_fraction_of_thin_pool: 0.5
+  max_size_fraction_of_thin_pool: 0.1
