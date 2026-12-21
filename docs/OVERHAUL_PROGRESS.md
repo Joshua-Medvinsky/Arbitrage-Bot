@@ -22,6 +22,7 @@ Resume protocol: read this file, `docs/DECISIONS.md` and `git log --oneline` bef
 |---|---|
 | `make verify` from a fresh clone of `origin/overhaul`, run 1 and run 2 | **pass / pass**. Lint and types clean; forge 16/16; unit + integration 45 passed; E2E 20 passed (scenarios 1–8 invariants and expectations, scenario 9 REST/WS + Playwright); 8/8 mutations killed. |
 | `make e2e-fork` (`rpc-probe` → `https://mainnet.base.org`) | **pass**. pytest 4/4: doctor, quote accuracy on 23 pools × 3 sizes exact, induced arbitrage, sender refusal. forge fork 5/5. |
+| GitHub Actions (ubuntu, run 50752004334) | **pass**. `make verify` 1m48s. Fork + paper job 6m24s on a cold RPC cache: fork pytest 4/4, forge fork 5/5, paper 90 s = 70 head updates / 452 blocks, 444 rejections, 0 executions. |
 | `make paper` (150 s, live Base, read-only) | **pass**. 73 head updates covering 750 blocks (150 s of chain time) in 151 s; final lag 1.2 s; 42 RPC failovers; 601 opportunities, all `rejected` (`no_edge` 466, `liquidity_too_low` 115, `below_min_profit` 20); **0 `would_execute`, 0 signed**. |
 
 Fork induced arbitrage (real Aave pool and routers on the fork):
