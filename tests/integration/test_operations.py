@@ -27,6 +27,7 @@ from arbbot.chain import Chain, FailoverHTTPProvider
 from arbbot.config import load_settings
 from arbbot.dexes import Pool, make_adapter
 from arbbot.engine import Engine, EngineContext
+from arbbot.execution import sender as sender_mod
 from arbbot.execution.sender import Sender
 from arbbot.execution.simulator import SimResult
 from arbbot.registry import load_registry, registry_from_dict
@@ -123,7 +124,12 @@ def test_tx_is_recorded_when_the_send_response_is_lost(
     assert [r["status"] for r in rows] == ["success"], f"mined tx not in the store; poll raised {exc!r}"
 
 
-def test_dropped_tx_does_not_lock_its_pools_forever(env: SimEnv, tmp_path: Path) -> None:
+def test_dropped_tx_does_not_lock_its_pools_forever(
+    env: SimEnv, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The sender remembers its last nonce for a few seconds. On a fast machine the drop happens inside that
+    # window, so keep the memory on throughout: the next send must not skip the dropped nonce.
+    monkeypatch.setattr(sender_mod, "NONCE_MEMORY_S", 1e9)
     engine = make_engine(env, tmp_path / "a.sqlite")
     engine.on_block(env.w3.eth.block_number)
     engine.on_block(open_gap(env))

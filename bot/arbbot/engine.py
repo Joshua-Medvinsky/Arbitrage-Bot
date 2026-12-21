@@ -699,6 +699,8 @@ class Engine:
         except TransactionNotFound:
             pass
         self.store.update_execution(ex["tx_hash"], status="dropped", error="never mined; unknown to the node")
+        if self.ctx.sender is not None:
+            self.ctx.sender.forget_sent_nonce()  # else the next send skips the dropped nonce and is stuck too
         self.store.update_opportunity(ex["opportunity_id"], status=S.REJECTED, reason=S.TX_DROPPED)
         self._recheck(ex["tx_hash"])
         self.in_flight.pop(ex["tx_hash"], None)

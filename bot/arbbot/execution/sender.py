@@ -154,6 +154,10 @@ class Sender:
         self._last_sent = (nonce, time.monotonic())
         return SentTx(tx_hash, nonce, gas_limit, max_fee, priority)
 
+    def forget_sent_nonce(self) -> None:
+        """A transaction we sent is gone for good. Its nonce is free again, and the node's count is right."""
+        self._last_sent = None
+
     def _known(self, tx_hash: str) -> bool:
         try:
             self.chain.w3.eth.get_transaction(tx_hash)  # type: ignore[arg-type]
