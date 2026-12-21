@@ -213,6 +213,27 @@ contract ArbExecutorTest is Test {
         executor.executeOperation(address(usdc), 1e6, 0, address(executor), "");
     }
 
+    /// Without the lender check, anyone could call the callback directly with initiator = executor and a
+    /// route through a router they control, paying themselves out of the executor's idle balance.
+    function test_attack_directCallbackCannotSpendIdleFunds() public {
+        usdc.mint(address(executor), 50_000e6);
+        GreedyRouter thief = new GreedyRouter(stranger);
+        ArbExecutor.Step[] memory s = _route(cheapDex, richDex);
+        s[0].router = address(thief);
+        s[1].router = address(thief);
+        bytes memory params = abi.encode(s, uint256(0), uint256(0));
+        vm.prank(stranger);
+        (bool ok,) = address(executor)
+            .call(
+                abi.encodeCall(
+                    executor.executeOperation, (address(usdc), 10_000e6, 0, address(executor), params)
+                )
+            );
+        assertFalse(ok, "direct callback must be rejected");
+        assertEq(usdc.balanceOf(address(executor)), 50_000e6, "idle funds untouched");
+        assertEq(usdc.balanceOf(stranger), 0, "caller got nothing");
+    }
+
     function test_attack_greedyRouterCannotOverPullOrKeepFunds() public {
         usdc.mint(address(executor), 50_000e6);
         GreedyRouter greedy = new GreedyRouter(stranger);
