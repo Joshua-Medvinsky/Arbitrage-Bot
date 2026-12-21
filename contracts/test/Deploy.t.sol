@@ -11,11 +11,13 @@ contract DeployTest is Test {
     Deploy internal script = new Deploy();
     address internal pool = address(new SimFlashLender(5));
     address internal owner = makeAddr("owner");
+    address internal operator = makeAddr("operator");
 
-    function test_deploysOnLocalAnvilWithTheRightPoolAndOwner() public {
-        ArbExecutor e = script.deploy(pool, owner, "");
+    function test_deploysOnLocalAnvilWithTheRightPoolOwnerAndOperator() public {
+        ArbExecutor e = script.deploy(pool, owner, operator, "");
         assertEq(address(e.AAVE_POOL()), pool);
         assertEq(e.owner(), owner);
+        assertEq(e.operator(), operator);
     }
 
     function test_refusesRealNetworks() public {
@@ -23,14 +25,14 @@ contract DeployTest is Test {
         for (uint256 i = 0; i < ids.length; ++i) {
             vm.chainId(ids[i]);
             vm.expectRevert(abi.encodeWithSelector(Deploy.RealNetworkRefused.selector, ids[i]));
-            script.deploy(pool, owner, "");
+            script.deploy(pool, owner, operator, "");
             vm.expectRevert(abi.encodeWithSelector(Deploy.RealNetworkRefused.selector, ids[i]));
-            script.deploy(pool, owner, "yes");
+            script.deploy(pool, owner, operator, "yes");
         }
     }
 
     function test_refusesAPoolAddressWithoutCode() public {
         vm.expectRevert(abi.encodeWithSelector(Deploy.NoPoolCode.selector, address(0xdead)));
-        script.deploy(address(0xdead), owner, "");
+        script.deploy(address(0xdead), owner, operator, "");
     }
 }

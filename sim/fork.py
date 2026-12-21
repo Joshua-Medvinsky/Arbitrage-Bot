@@ -35,7 +35,7 @@ def deploy_executor(node: Anvil, aave_pool: str, owner: str) -> str:
     dep = node.w3.eth.accounts[0]
     h = (
         node.w3.eth.contract(abi=art["abi"], bytecode=art["bytecode"]["object"])
-        .constructor(aave_pool, owner)
+        .constructor(aave_pool, owner, "0x" + "00" * 20)
         .transact({"from": dep})
     )
     return created_address(node.w3.eth.wait_for_transaction_receipt(h))

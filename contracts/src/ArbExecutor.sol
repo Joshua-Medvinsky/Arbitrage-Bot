@@ -4,6 +4,7 @@ pragma solidity 0.8.28;
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {Ownable, Ownable2Step} from "@openzeppelin/contracts/access/Ownable2Step.sol";
+import {ReentrancyGuardTransient} from "@openzeppelin/contracts/utils/ReentrancyGuardTransient.sol";
 import {IAaveV3Pool, IFlashLoanSimpleReceiver} from "./interfaces/IAaveV3Pool.sol";
 import {IUniswapV2Router02, IV3SwapRouter, IAerodromeRouter} from "./interfaces/IDexRouters.sol";
 
@@ -19,7 +20,7 @@ import {IUniswapV2Router02, IV3SwapRouter, IAerodromeRouter} from "./interfaces/
 ///           or pay the premium out of our balance.
 ///         - Every swap gets an exact-amount approval that is reset to zero afterwards, and its output is
 ///           measured by balance delta rather than trusted from the router's return value.
-contract ArbExecutor is IFlashLoanSimpleReceiver, Ownable2Step {
+contract ArbExecutor is IFlashLoanSimpleReceiver, Ownable2Step, ReentrancyGuardTransient {
     using SafeERC20 for IERC20;
 
     enum DexKind {
@@ -49,6 +50,9 @@ contract ArbExecutor is IFlashLoanSimpleReceiver, Ownable2Step {
 
     IAaveV3Pool public immutable AAVE_POOL;
 
+    /// @notice Hot key that may call `execute`. It cannot rescue, and profit always goes to the owner.
+    address public operator;
+
     /// @dev Premium of the loan currently being executed, reported in the event.
     uint256 private transient _premium;
 
@@ -59,23 +63,47 @@ contract ArbExecutor is IFlashLoanSimpleReceiver, Ownable2Step {
     error StepOutputTooLow(uint256 stepIndex, uint256 amountOut, uint256 minAmountOut);
     error InsufficientProfit(uint256 actual, uint256 minimum);
     error EthTransferFailed();
+    error ZeroAddress();
+    error RenounceDisabled();
+    error InputNotFullySpent(uint256 stepIndex, uint256 spent, uint256 amountIn);
 
     event ArbExecuted(
         address indexed asset, uint256 amount, uint256 premium, uint256 profit, address indexed recipient
     );
+    event OperatorChanged(address indexed previousOperator, address indexed newOperator);
     event Rescued(address indexed token, address indexed to, uint256 amount);
 
-    constructor(address aavePool, address initialOwner) Ownable(initialOwner) {
+    /// @param aavePool        Aave V3 pool to borrow from.
+    /// @param initialOwner    Receives all profit, can rescue funds and replace the operator. Keep this key cold.
+    /// @param initialOperator Hot key the bot signs with (zero: only the owner may trade).
+    constructor(address aavePool, address initialOwner, address initialOperator) Ownable(initialOwner) {
         AAVE_POOL = IAaveV3Pool(aavePool);
+        AAVE_POOL.FLASHLOAN_PREMIUM_TOTAL(); // reverts if this is not a lending pool
+        operator = initialOperator;
+        emit OperatorChanged(address(0), initialOperator);
+    }
+
+    /// @notice Replace or, with the zero address, revoke the hot key.
+    function setOperator(address newOperator) external onlyOwner {
+        emit OperatorChanged(operator, newOperator);
+        operator = newOperator;
+    }
+
+    /// @dev Without an owner nothing could be rescued any more.
+    function renounceOwnership() public view override onlyOwner {
+        revert RenounceDisabled();
     }
 
     /// @notice Flash-borrow `amount` of `asset`, run `steps`, repay, and send at least `minProfit` to the owner.
     /// @return profit Amount of `asset` sent to the owner.
     function execute(address asset, uint256 amount, Step[] calldata steps, uint256 minProfit)
         external
-        onlyOwner
+        nonReentrant
         returns (uint256 profit)
     {
+        if (msg.sender != operator && msg.sender != owner()) {
+            revert OwnableUnauthorizedAccount(msg.sender);
+        }
         if (amount == 0) revert ZeroAmount();
         _validateRoute(asset, steps);
 
@@ -120,12 +148,14 @@ contract ArbExecutor is IFlashLoanSimpleReceiver, Ownable2Step {
 
     /// @notice Withdraw any ERC20 held by this contract.
     function rescue(address token, address to, uint256 amount) external onlyOwner {
+        if (to == address(0)) revert ZeroAddress();
         IERC20(token).safeTransfer(to, amount);
         emit Rescued(token, to, amount);
     }
 
     /// @notice Withdraw ETH held by this contract (e.g. sent by mistake via selfdestruct).
     function rescueEth(address payable to, uint256 amount) external onlyOwner {
+        if (to == address(0)) revert ZeroAddress();
         (bool ok,) = to.call{value: amount}("");
         if (!ok) revert EthTransferFailed();
         emit Rescued(address(0), to, amount);
@@ -134,7 +164,7 @@ contract ArbExecutor is IFlashLoanSimpleReceiver, Ownable2Step {
     /// @dev Reverts unless this contract holds at least `floor + minProfit` of `asset`.
     function _requireProfit(address asset, uint256 floor, uint256 minProfit) private view {
         uint256 balance = IERC20(asset).balanceOf(address(this));
-        if (balance < floor + minProfit) {
+        if (balance < floor || balance - floor < minProfit) {
             revert InsufficientProfit(balance > floor ? balance - floor : 0, minProfit);
         }
     }
@@ -154,6 +184,7 @@ contract ArbExecutor is IFlashLoanSimpleReceiver, Ownable2Step {
     function _swap(uint256 index, Step memory s, uint256 amountIn) private returns (uint256 amountOut) {
         IERC20 tokenIn = IERC20(s.tokenIn);
         IERC20 tokenOut = IERC20(s.tokenOut);
+        uint256 inBefore = tokenIn.balanceOf(address(this));
         uint256 outBefore = tokenOut.balanceOf(address(this));
         tokenIn.forceApprove(s.router, amountIn);
 
@@ -186,6 +217,9 @@ contract ArbExecutor is IFlashLoanSimpleReceiver, Ownable2Step {
         }
 
         tokenIn.forceApprove(s.router, 0);
+        // Leftovers of the borrowed asset (step 0) count towards repayment; any other leftover would be stranded.
+        uint256 spent = inBefore - tokenIn.balanceOf(address(this));
+        if (index > 0 && spent != amountIn) revert InputNotFullySpent(index, spent, amountIn);
         amountOut = tokenOut.balanceOf(address(this)) - outBefore;
         if (amountOut < s.minAmountOut) revert StepOutputTooLow(index, amountOut, s.minAmountOut);
     }

@@ -52,7 +52,11 @@ def market(tmp_path: Path) -> Iterator[tuple[SimEnv, Path]]:
 
 def test_deploy_then_run_takes_a_gap_on_its_own(market: tuple[SimEnv, Path], tmp_path: Path) -> None:
     env, registry = market
-    node, owner = env.node, env.roles["bot"]
+    node, owner, hot = (
+        env.node,
+        env.roles["lp"],
+        env.roles["bot"],
+    )  # a cold owner; the bot only has the hot key
     r = subprocess.run(
         [
             "forge",
@@ -65,7 +69,7 @@ def test_deploy_then_run_takes_a_gap_on_its_own(market: tuple[SimEnv, Path], tmp
             "--broadcast",
         ],
         cwd=REPO / "contracts",
-        env=_env(AAVE_POOL=env.lender, EXECUTOR_OWNER=owner),
+        env=_env(AAVE_POOL=env.lender, EXECUTOR_OWNER=owner, EXECUTOR_OPERATOR=hot),
         capture_output=True,
         text=True,
         timeout=180,
@@ -108,6 +112,7 @@ def test_deploy_then_run_takes_a_gap_on_its_own(market: tuple[SimEnv, Path], tmp
     for sym, delta in gained.items():
         assert delta == sum(v for a, v in booked.items() if a.lower() == env.token(sym).lower())
     assert max(gained.values()) > 0
+    assert env.balance("USDC", hot) == env.balance("WETH", hot) == 0, "profit belongs to the cold owner"
     assert env.keys["bot"].removeprefix("0x") not in out, "the private key must never be printed"
 
 

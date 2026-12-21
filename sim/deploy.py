@@ -347,7 +347,7 @@ def deploy_environment(node: Anvil, premium_bps: int = 5, registry_out: Path | N
         "npm": npm,
     }
 
-    executor = deploy(*forge_bytecode("ArbExecutor"), lender, roles["bot"])
+    executor = deploy(*forge_bytecode("ArbExecutor"), lender, roles["bot"], ZERO)
 
     registry = {
         "network": "local",

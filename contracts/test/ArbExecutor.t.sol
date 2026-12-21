@@ -35,7 +35,7 @@ contract ArbExecutorTest is Test {
         _seed(cheapDex, 1_000e18, 2_940_000e6);
         _seed(richDex, 1_000e18, 3_000_000e6);
 
-        executor = new ArbExecutor(address(lender), owner);
+        executor = new ArbExecutor(address(lender), owner, address(0));
     }
 
     function _seed(MockCpmmRouter dex, uint256 wethAmt, uint256 usdcAmt) internal {

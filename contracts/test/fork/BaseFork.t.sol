@@ -61,7 +61,7 @@ contract BaseForkTest is Test {
 
     function setUp() public {
         vm.createSelectFork(vm.envString("BASE_RPC_URL"), vm.envOr("ARBBOT_FORK_BLOCK", uint256(73_190_000)));
-        executor = new ArbExecutor(address(AAVE), owner);
+        executor = new ArbExecutor(address(AAVE), owner, address(0));
         vm.deal(trader, 100 ether);
         vm.prank(trader);
         IWETH(WETH).deposit{value: 50 ether}();
