@@ -1,0 +1,61 @@
+name: ci
+
+on:
+  push:
+    branches: [main, overhaul]
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 6 * * 1" # weekly: catches public-RPC or upstream drift in the fork tier
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: make verify (lint, types, forge, unit, integration, E2E 1-9, Playwright, mutations)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: astral-sh/setup-uv@v10
+        with:
+          python-version: "3.12"
+      - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: v1.5.1
+      - name: Playwright system dependencies
+        run: npx --yes playwright@1.66.1 install-deps chromium
+      - run: make verify
+
+  fork-and-paper:
+    # Needs public Base RPCs (no keys). Read-only on mainnet; every transaction goes to a local anvil fork.
+    name: Base fork E2E + paper mode (public RPCs)
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: astral-sh/setup-uv@v10
+        with:
+          python-version: "3.12"
+      - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          version: v1.5.1
+      - run: make setup
+      - run: make e2e-fork
+      - run: make paper PAPER_S=90

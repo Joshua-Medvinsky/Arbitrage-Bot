@@ -21,3 +21,8 @@ runs = 512
 
 [fmt]
 line_length = 110
+
+[lint]
+# Lint production sources. Tests cast bounded values on purpose, and test/mocks/Malicious.sol ignores
+# transfer return values on purpose: it is the attacker.
+ignore = ["test/**/*.sol"]

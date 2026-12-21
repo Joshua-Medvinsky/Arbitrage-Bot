@@ -24,7 +24,7 @@ contract SimMulticall3 {
             Call3 calldata c = calls[i];
             (bool ok, bytes memory ret) = c.target.call(c.callData);
             if (!ok && !c.allowFailure) revert CallFailed(i);
-            returnData[i] = Result(ok, ret);
+            returnData[i] = Result({success: ok, returnData: ret});
         }
     }
 
