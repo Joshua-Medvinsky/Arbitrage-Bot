@@ -19,6 +19,10 @@ class SimResult:
     profit: int | None = None
     gas: int | None = None
     error: str | None = None
+    reverted: bool = True  # False: the RPC could not answer, so nothing is known about the trade
+
+
+_REVERTS = (ContractCustomError, ContractLogicError, ContractPanicError)
 
 
 def error_selectors(abi: ABI) -> dict[bytes, tuple[str, list[str]]]:
@@ -70,7 +74,7 @@ def decode_revert(data: Any) -> str:
 
 def _revert_reason(exc: Exception) -> str:
     data = getattr(exc, "data", None)
-    if isinstance(exc, (ContractCustomError, ContractLogicError, ContractPanicError)) and data:
+    if isinstance(exc, _REVERTS) and data:
         return decode_revert(data)
     msg = str(exc)
     return msg[:200]
@@ -86,7 +90,7 @@ def simulate_execute(
         gas = int(chain.w3.eth.estimate_gas(tx, block_identifier=block))  # type: ignore[arg-type]
         return SimResult(True, profit=profit, gas=gas)
     except Exception as exc:
-        return SimResult(False, error=_revert_reason(exc))
+        return SimResult(False, error=_revert_reason(exc), reverted=isinstance(exc, _REVERTS))
 
 
 def executor_runtime_with_immutables(aave_pool: str) -> str:
@@ -117,6 +121,11 @@ def simulate_with_override(
     tx = {"from": checksum(owner), "to": checksum(fake), "data": "0x" + calldata.hex()}
     try:
         ret = chain.w3.eth.call(tx, block, override)  # type: ignore[arg-type]
-        return SimResult(True, profit=int(Web3().codec.decode(["uint256"], ret)[0]))
+        profit = int(Web3().codec.decode(["uint256"], ret)[0])
+        try:  # not every endpoint takes overrides here; the caller then keeps its own estimate
+            gas = int(chain.w3.eth.estimate_gas(tx, block, override))  # type: ignore[arg-type]
+        except Exception:
+            gas = None
+        return SimResult(True, profit=profit, gas=gas)
     except Exception as exc:
-        return SimResult(False, error=_revert_reason(exc))
+        return SimResult(False, error=_revert_reason(exc), reverted=isinstance(exc, _REVERTS))

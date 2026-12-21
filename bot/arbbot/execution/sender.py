@@ -11,6 +11,8 @@ Base's chain id, the trade under ``live_max_borrow_usd``, and cumulative realise
 
 from __future__ import annotations
 
+import logging
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -18,9 +20,23 @@ from typing import Any
 from eth_account import Account
 from eth_account.signers.local import LocalAccount
 from eth_typing import ChecksumAddress
+from web3.exceptions import TransactionNotFound, Web3RPCError
 
-from arbbot.chain import Chain, checksum, is_loopback_url
+from arbbot.chain import Chain, checksum, is_loopback_url, redact_url
 from arbbot.config import BASE_CHAIN_ID, LIVE_OPT_IN_PHRASE, LOCAL_CHAIN_ID, Settings
+
+log = logging.getLogger("arbbot.sender")
+
+#: How long our own nonce counter overrides an RPC "pending" count that has not caught up with our last send.
+NONCE_MEMORY_S = 3.0
+
+
+class TradeCapError(RuntimeError):
+    """This trade is above the per-trade cap. Skip the trade; unlike SendGuardError, do not stop the bot."""
+
+
+class SendRejected(RuntimeError):
+    """The node refused the transaction and does not know it: nothing was sent."""
 
 
 class SendGuardError(RuntimeError):
@@ -47,22 +63,24 @@ def allowed_signing_chain_id(settings: Settings, rpc_chain_id: int, rpc_url: str
     urls = [rpc_url] if isinstance(rpc_url, str) else list(rpc_url)
     if not urls or not all(is_loopback_url(u) for u in urls):
         raise SendGuardError(
-            f"refusing to sign: chain {LOCAL_CHAIN_ID} must be served from a loopback RPC, got {urls}"
+            f"refusing to sign: chain {LOCAL_CHAIN_ID} must be served from a loopback RPC, "
+            f"got {[redact_url(u) for u in urls]}"
         )
     return LOCAL_CHAIN_ID
 
 
 def check_live_caps(settings: Settings, borrow_usd: float | None, cumulative_pnl_usd: float) -> None:
-    """Per-trade cap and cumulative-loss kill switch for real networks. Raises SendGuardError, never signs."""
-    if borrow_usd is None:
-        raise SendGuardError("live cap: this borrow has no USD price, so its size cannot be bounded")
-    if borrow_usd > settings.live_max_borrow_usd:
-        raise SendGuardError(
-            f"live cap: borrow ${borrow_usd:,.2f} exceeds live_max_borrow_usd ${settings.live_max_borrow_usd:,.2f}"
-        )
+    """Limits for real networks; never signs. The cumulative-loss kill switch raises SendGuardError, which stops
+    the bot. The per-trade cap raises TradeCapError, which only skips the trade."""
     if cumulative_pnl_usd <= -settings.max_loss_usd:
         raise SendGuardError(
             f"live kill switch: cumulative PnL ${cumulative_pnl_usd:,.2f} is at or below -${settings.max_loss_usd:,.2f}"
+        )
+    if borrow_usd is None:
+        raise TradeCapError("live cap: this borrow has no USD price, so its size cannot be bounded")
+    if borrow_usd > settings.live_max_borrow_usd:
+        raise TradeCapError(
+            f"live cap: borrow ${borrow_usd:,.2f} exceeds live_max_borrow_usd ${settings.live_max_borrow_usd:,.2f}"
         )
 
 
@@ -81,6 +99,7 @@ class Sender:
         self.settings = settings
         self.sign_chain_id = allowed_signing_chain_id(settings, chain.chain_id, chain.rpc_urls)
         self.account: LocalAccount = Account.from_key(private_key)
+        self._last_sent: tuple[int, float] | None = None  # (nonce, monotonic time)
 
     @property
     def address(self) -> ChecksumAddress:
@@ -103,7 +122,9 @@ class Sender:
         if self.sign_chain_id != LOCAL_CHAIN_ID:  # anything that is not our own anvil is capped
             check_live_caps(self.settings, borrow_usd, cumulative_pnl_usd)
 
-        nonce = self.chain.w3.eth.get_transaction_count(self.address, "pending")
+        nonce = int(self.chain.w3.eth.get_transaction_count(self.address, "pending"))
+        if self._last_sent is not None and time.monotonic() - self._last_sent[1] < NONCE_MEMORY_S:
+            nonce = max(nonce, self._last_sent[0] + 1)
         priority = self.settings.priority_fee_wei
         max_fee = base_fee * 2 + priority
         tx: dict[str, Any] = {
@@ -118,5 +139,26 @@ class Sender:
             "maxPriorityFeePerGas": priority,
         }
         signed = self.account.sign_transaction(tx)
-        h = self.chain.w3.eth.send_raw_transaction(signed.raw_transaction)
-        return SentTx("0x" + bytes(h).hex(), nonce, gas_limit, max_fee, priority)
+        # The hash is ours, not the RPC's: a lost response or "already known" must not lose track of a live tx.
+        tx_hash = "0x" + bytes(signed.hash).hex()
+        try:
+            self.chain.w3.eth.send_raw_transaction(signed.raw_transaction)
+        except Web3RPCError as exc:
+            if not self._known(tx_hash):
+                raise SendRejected(self.chain.scrub(exc)[:200]) from exc
+            log.warning("node reported %s for %s, which it already has", self.chain.scrub(exc)[:120], tx_hash)
+        except Exception as exc:  # outcome unknown: track it, reconcile() finds the receipt or drops it
+            log.warning(
+                "no answer to eth_sendRawTransaction for %s: %s", tx_hash, self.chain.scrub(exc)[:160]
+            )
+        self._last_sent = (nonce, time.monotonic())
+        return SentTx(tx_hash, nonce, gas_limit, max_fee, priority)
+
+    def _known(self, tx_hash: str) -> bool:
+        try:
+            self.chain.w3.eth.get_transaction(tx_hash)  # type: ignore[arg-type]
+        except TransactionNotFound:
+            return False
+        except Exception:
+            return True  # cannot tell: assume it is live
+        return True

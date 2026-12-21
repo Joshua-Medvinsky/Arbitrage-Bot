@@ -68,7 +68,7 @@ def _geometric(lo: int, hi: int, n: int) -> list[int]:
     if hi <= lo:
         return [lo]
     ratio = (hi / lo) ** (1 / (n - 1))
-    pts = sorted({max(1, int(lo * ratio**i)) for i in range(n)} | {hi})
+    pts = sorted({min(hi, max(1, int(lo * ratio**i))) for i in range(n)} | {hi})
     return pts
 
 
@@ -76,7 +76,7 @@ def _linear(lo: int, hi: int, n: int) -> list[int]:
     if hi <= lo + n:
         return list(range(max(1, lo), hi + 1)) or [lo]
     step = (hi - lo) / (n - 1)
-    return sorted({int(lo + step * i) for i in range(n)} | {hi})
+    return sorted({min(hi, int(lo + step * i)) for i in range(n)} | {hi})
 
 
 def optimise_size(

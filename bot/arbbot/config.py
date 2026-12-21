@@ -89,6 +89,15 @@ class Settings(BaseSettings):
 
     # --- engine --------------------------------------------------------------------------------------------
     poll_interval_s: float = 1.0
+    #: A log query over more blocks than this is skipped and every pool is re-evaluated instead (RPC range limits).
+    max_log_range: int = 500
+    #: Each log query also re-reads this many earlier blocks: behind one public URL sits a fleet of nodes, and the
+    #: one that answers may not have the newest blocks yet. 25 blocks = 5 s of Base.
+    log_overlap_blocks: int = 25
+    #: Re-run pool discovery and re-read pool fees and the flash premium this often. 3,000 blocks = 10 min of Base.
+    rediscover_blocks: int = 3_000
+    #: A sent transaction the node no longer knows is given up after this many blocks, releasing its pools.
+    tx_drop_blocks: int = 300
 
     @field_validator("rpc_urls", mode="before")
     @classmethod
@@ -103,11 +112,10 @@ class Settings(BaseSettings):
 
     @property
     def borrow_cap_usd(self) -> float:
-        """Upper bound for the size optimiser. In live mode it stays just under what the sender would sign, so
-        float rounding in the USD conversion cannot push a maximum-size trade over the cap."""
+        """Upper bound for the size optimiser; in live mode, never more than the sender would sign."""
         if self.mode != "live":
             return self.max_borrow_usd
-        return min(self.max_borrow_usd, self.live_max_borrow_usd * 0.999)
+        return min(self.max_borrow_usd, self.live_max_borrow_usd)
 
     def public_view(self) -> dict[str, object]:
         """Settings safe to show in the dashboard: no key, no RPC URLs (they can embed API keys)."""

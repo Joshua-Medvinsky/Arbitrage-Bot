@@ -7,11 +7,13 @@ from types import SimpleNamespace
 
 import pytest
 
+from arbbot.chain import Chain, redact_url
 from arbbot.config import BASE_CHAIN_ID, LIVE_OPT_IN_PHRASE, LOCAL_CHAIN_ID, load_settings
 from arbbot.execution import sender as sender_mod
 from arbbot.execution.sender import (
     Sender,
     SendGuardError,
+    TradeCapError,
     allowed_signing_chain_id,
     check_live_caps,
     live_enabled,
@@ -95,9 +97,9 @@ def test_live_is_off_by_default() -> None:
 def test_live_caps_refuse_oversized_unpriced_and_losing() -> None:
     s = load_settings(live_max_borrow_usd=1_000, max_loss_usd=25)
     check_live_caps(s, 1_000.0, -24.99)  # inside every limit
-    with pytest.raises(SendGuardError, match="exceeds live_max_borrow_usd"):
+    with pytest.raises(TradeCapError, match="exceeds live_max_borrow_usd"):
         check_live_caps(s, 1_000.01, 0.0)
-    with pytest.raises(SendGuardError, match="no USD price"):
+    with pytest.raises(TradeCapError, match="no USD price"):
         check_live_caps(s, None, 0.0)
     with pytest.raises(SendGuardError, match="kill switch"):
         check_live_caps(s, 10.0, -25.0)
@@ -113,12 +115,12 @@ def test_sender_applies_live_caps_to_anything_that_is_not_local_anvil(
     sender.chain = SimpleNamespace(chain_id=BASE_CHAIN_ID, rpc_urls=("http://unused.invalid",))  # type: ignore[assignment]
     monkeypatch.setattr(sender_mod, "allowed_signing_chain_id", lambda *a: BASE_CHAIN_ID)
     for borrow, pnl, why in ((5_000.0, 0.0, "exceeds"), (10.0, -30.0, "kill switch"), (None, 0.0, "no USD")):
-        with pytest.raises(SendGuardError, match=why):
+        with pytest.raises((SendGuardError, TradeCapError), match=why):
             sender.send("0x" + "11" * 20, b"", 21_000, 1, borrow_usd=borrow, cumulative_pnl_usd=pnl)
 
 
 def test_live_sizing_never_exceeds_the_live_cap() -> None:
-    assert load_settings(mode="live").borrow_cap_usd < load_settings().live_max_borrow_usd == 1_000
+    assert load_settings(mode="live").borrow_cap_usd == load_settings().live_max_borrow_usd == 1_000
     assert load_settings(mode="fork").borrow_cap_usd == load_settings().max_borrow_usd
 
 
@@ -140,3 +142,28 @@ def test_dotenv_and_unprefixed_rpc_names_are_honoured(
     assert load_settings(rpc_url="http://explicit").rpc_url == "http://explicit"
     monkeypatch.setenv("ARBBOT_RPC_URLS", '["http://json"]')
     assert load_settings().rpc_urls == ["http://json"]
+
+
+# ------------------------------------------------------------------ secrets in errors
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://base-mainnet.example.com/v2/SECRETSECRETSECRET",
+        "https://rpc.example.com/?apikey=SECRETSECRETSECRET",
+        "https://user:SECRETSECRETSECRET@rpc.example.com/",
+    ],
+)
+def test_errors_never_carry_an_rpc_key(url: str) -> None:
+    """The engine stores its last error, and the dashboard shows it."""
+    chain = Chain(url, "0x" + "11" * 20)
+    path = url.split("example.com")[1]
+    for err in (
+        f"429 Client Error: Too Many Requests for url: {url}",
+        f"HTTPSConnectionPool(host='x', port=443): Max retries exceeded with url: {path} (Caused by ...)",
+    ):
+        assert "SECRET" not in chain.scrub(err)
+    assert "SECRET" not in redact_url(url)
+    s = load_settings(mode="fork")
+    with pytest.raises(SendGuardError) as exc:
+        allowed_signing_chain_id(s, LOCAL_CHAIN_ID, url)
+    assert "SECRET" not in str(exc.value)

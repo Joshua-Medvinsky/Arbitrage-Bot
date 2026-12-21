@@ -96,6 +96,8 @@ STALE_STATE = "stale_state"
 NO_PRICE = "no_price"
 IN_FLIGHT = "in_flight"
 SIM_UNAVAILABLE = "sim_unavailable"
+SEND_FAILED = "send_failed"  # the node refused the transaction, or it is above the live cap
+TX_DROPPED = "tx_dropped"  # sent, but never mined and no longer known to the node
 REJECTION_REASONS = frozenset(
     {
         BELOW_MIN_PROFIT,
@@ -106,8 +108,14 @@ REJECTION_REASONS = frozenset(
         NO_PRICE,
         IN_FLIGHT,
         SIM_UNAVAILABLE,
+        SEND_FAILED,
+        TX_DROPPED,
     }
 )
+
+
+class WrongChainDatabase(RuntimeError):
+    """This database holds another chain's trades. Mixing them would corrupt PnL and the loss kill switch."""
 
 
 @dataclass
@@ -137,6 +145,15 @@ class Store:
         self._db = sqlite3.connect(f"file:{self.path}?mode=ro", uri=True, check_same_thread=False)
         self._db.row_factory = sqlite3.Row
         return self
+
+    def claim_chain(self, chain_key: str) -> None:
+        """One database per chain, so profits on a fork can never offset losses on a real network."""
+        owner = self.status().get("chain_key")
+        if owner is not None and owner != chain_key:
+            raise WrongChainDatabase(
+                f"{self.path.name} belongs to {owner}, not {chain_key}; use another --db / ARBBOT_DB_PATH"
+            )
+        self.set_status(chain_key=chain_key)
 
     def has_schema(self) -> bool:
         """True once every table exists (``executions`` is created last)."""
@@ -309,9 +326,12 @@ class Store:
         return [dict(r) for r in self._db.execute(q, args)]
 
     def pending_executions(self) -> list[dict[str, Any]]:
-        return [
-            dict(r) for r in self._db.execute("SELECT * FROM executions WHERE status='pending' ORDER BY id")
-        ]
+        """Sent but not yet settled, with the block it was detected at (``sent_block``) and its pools."""
+        q = (
+            "SELECT e.*, o.block AS sent_block, o.pools AS pools FROM executions e LEFT JOIN opportunities o "
+            "ON o.id = e.opportunity_id WHERE e.status='pending' ORDER BY e.id"
+        )
+        return [dict(r) for r in self._db.execute(q)]
 
     def pnl_series(self) -> list[dict[str, Any]]:
         """Cumulative realised net PnL (USD) over mined executions, oldest first."""

@@ -192,7 +192,7 @@ def cmd_run(a: argparse.Namespace) -> int:
         engine, _ = _engine_for(
             rpc,
             reg.network,
-            _db(a.db),
+            _db(a.db, "live.sqlite" if mode == "live" else "arbbot.sqlite"),
             mode,
             settings.private_key.get_secret_value(),
             executor,
@@ -311,7 +311,13 @@ def main(argv: list[str] | None = None) -> int:
 
     a = p.parse_args(argv)
     _setup_logging(a.verbose)
-    return int(a.fn(a))
+    from arbbot.store import WrongChainDatabase
+
+    try:
+        return int(a.fn(a))
+    except WrongChainDatabase as exc:
+        print(f"refused: {exc}", file=sys.stderr)
+        return 2
 
 
 if __name__ == "__main__":

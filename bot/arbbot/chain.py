@@ -35,12 +35,20 @@ def is_loopback_url(url: str) -> bool:
         return False
 
 
+def redact_url(url: str) -> str:
+    """Scheme, host and port only. Providers put API keys in the path, the query or the user info."""
+    u = urlparse(url)
+    rest = "/…" if u.path.strip("/") or u.query else ""
+    return f"{u.scheme}://{u.hostname}{':' + str(u.port) if u.port else ''}{rest}"
+
+
 log = logging.getLogger(__name__)
 
 _FAILOVER_CODES = {-32005, -32016, -32090, -32001, 429}
 _FAILOVER_PHRASES = (
     "rate limit",
     "too many requests",
+    "request limit",
     "block not found",
     "header not found",
     "unknown block",
@@ -88,6 +96,24 @@ class FailoverHTTPProvider(HTTPProvider):
         )
         return ready + cooling
 
+    def _missing_block(self, method: str, params: Any, resp: RPCResponse) -> bool:
+        """A numbered block the endpoint does not have yet is ``result: null``, not a JSON-RPC error."""
+        return (
+            method == "eth_getBlockByNumber"
+            and resp.get("result") is None
+            and "error" not in resp
+            and str(params[0]).startswith("0x")
+        )
+
+    def _behind(self, params: Any) -> bool:
+        """True if the current endpoint's head is below the ``toBlock`` of a log query. Nodes clamp such a
+        query to their own head and return a partial answer that looks complete."""
+        to_block = params[0].get("toBlock")
+        if len(self.urls) == 1 or not str(to_block).startswith("0x"):
+            return False
+        head = super().make_request(RPCEndpoint("eth_blockNumber"), []).get("result")
+        return head is None or int(head, 16) < int(to_block, 16)
+
     def make_request(self, method: RPCEndpoint, params: Any) -> RPCResponse:
         last_exc: Exception | None = None
         last_resp: RPCResponse | None = None
@@ -95,11 +121,13 @@ class FailoverHTTPProvider(HTTPProvider):
             for i in self._order():
                 self.endpoint_uri = self.urls[i]  # type: ignore[assignment]
                 try:
+                    if method == "eth_getLogs" and self._behind(params):
+                        raise requests.ConnectionError(f"endpoint #{i} is behind the requested toBlock")
                     resp = super().make_request(method, params)
-                except (requests.HTTPError, requests.ConnectionError, requests.Timeout) as exc:
+                except (requests.RequestException, ValueError) as exc:  # ValueError: a body that is not JSON
                     last_exc, last_resp = exc, None
                 else:
-                    if not _endpoint_specific_error(resp):
+                    if not _endpoint_specific_error(resp) and not self._missing_block(method, params, resp):
                         return resp
                     last_exc, last_resp = None, resp
                 self._cool_until[i] = time.monotonic() + self.cooldown_s
@@ -138,6 +166,18 @@ class Chain:
         self.multicall_address = checksum(multicall_address)
         self._mc = self.w3.eth.contract(address=self.multicall_address, abi=abis.MULTICALL3)
         self._contracts: dict[tuple[str, int], Contract] = {}
+
+    def scrub(self, err: object) -> str:
+        """``str(err)`` without RPC paths or credentials: HTTP errors quote the URL, and stored errors are shown
+        in the dashboard."""
+        text = str(err)
+        for url in self.rpc_urls:
+            u = urlparse(url)
+            secrets = [url, f"{u.path}?{u.query}" if u.query else "", u.path, u.query, u.password or ""]
+            for secret in secrets:
+                if len(secret.strip("/")) >= 8:
+                    text = text.replace(secret, "/…")
+        return text
 
     # ------------------------------------------------------------------ basics
     @property

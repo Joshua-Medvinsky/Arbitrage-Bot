@@ -11,6 +11,7 @@ Every evaluated cycle with a price gap is written to the store with an outcome a
 from __future__ import annotations
 
 import itertools
+import json
 import logging
 import time
 from dataclasses import dataclass
@@ -22,14 +23,14 @@ from web3.logs import DISCARD
 from arbbot import abis
 from arbbot import store as S
 from arbbot.abis import executor_abi
-from arbbot.chain import Chain, checksum
+from arbbot.chain import Chain, checksum, redact_url
 from arbbot.config import Settings
 from arbbot.dexes import DexAdapter, Pool, make_adapter
 from arbbot.execution.builder import build_execute
-from arbbot.execution.sender import Sender, SendGuardError
+from arbbot.execution.sender import Sender, SendGuardError, SendRejected, TradeCapError
 from arbbot.execution.simulator import SimResult, decode_revert, simulate_execute, simulate_with_override
 from arbbot.registry import Registry
-from arbbot.store import Store
+from arbbot.store import Store, WrongChainDatabase
 from arbbot.strategy.costs import GasCost, PriceBook, l1_fee_wei, net_profit
 from arbbot.strategy.cycles import Cycle, enumerate_cycles, group_by_pair, marginal_edge
 from arbbot.strategy.sizing import Quoter, SizedTrade, optimise_size
@@ -83,6 +84,10 @@ class Engine:
         self.premium_bps = 0
         self.last_block: int | None = None
         self.in_flight: dict[str, set[str]] = {}  # tx hash -> pool keys
+        self._dirty: set[tuple[str, str]] = set()  # pairs that still need a (re-)evaluation
+        self._seen_logs: dict[tuple[str, int], int] = {}  # (tx, log index) -> block, over the overlap window
+        self._seen_logs_primed = False
+        self._market_block = 0  # block of the last discovery
         self.executor_contract = ctx.chain.w3.eth.contract(
             address=checksum(ctx.executor or "0x0000000000000000000000000000000000000001"), abi=executor_abi()
         )
@@ -97,12 +102,16 @@ class Engine:
     # ================================================================ bootstrap / discovery
     def bootstrap(self, block: int) -> None:
         reg = self.registry
-        self.premium_bps = int(
-            self.chain.call(reg.flash_lender, abis.AAVE_POOL, "FLASHLOAN_PREMIUM_TOTAL", block=block)
+        self.store.claim_chain(
+            f"{reg.network}:{self.ctx.sender.sign_chain_id if self.ctx.sender else 'read-only'}"
         )
         oracle = reg.gas_price_oracle
         self.l1_oracle = oracle if oracle and self.chain.has_code(oracle, block) else None
-        self._discover_allowlisted(block)
+        self._load_market(block)
+        for (
+            ex
+        ) in self.store.pending_executions():  # sent by an earlier run and not settled: pools still taken
+            self.in_flight[ex["tx_hash"]] = {a.lower() for a in json.loads(ex["pools"] or "[]")}
         if self.ctx.discovery_from_block is not None and self.ctx.discovery_from_block <= block:
             self._scan_creations(self.ctx.discovery_from_block, block)
         self._refresh(list(self.pools.values()), block)
@@ -110,9 +119,7 @@ class Engine:
             mode=self.settings.mode,
             network=reg.network,
             chain_id=self.chain.chain_id,
-            rpc=_redact(self.chain.rpc_url),
-            flash_premium_bps=self.premium_bps,
-            pools_tracked=len(self.pools),
+            rpc=redact_url(self.chain.rpc_url),
             pools_ignored=len(self.ignored_pools),
             executor=self.ctx.executor,
             signer=self.ctx.sender.address if self.ctx.sender else None,
@@ -125,6 +132,16 @@ class Engine:
             len(self.ignored_pools),
             self.premium_bps,
         )
+
+    def _load_market(self, block: int) -> None:
+        """What changes rarely: the flash premium, which pools exist, and their fees."""
+        premium = self.chain.call(
+            self.registry.flash_lender, abis.AAVE_POOL, "FLASHLOAN_PREMIUM_TOTAL", block=block
+        )
+        self.premium_bps = int(premium)
+        self._discover_allowlisted(block)
+        self._market_block = block
+        self.store.set_status(flash_premium_bps=self.premium_bps, pools_tracked=len(self.pools))
 
     def _discover_allowlisted(self, block: int) -> None:
         tokens = list(self.registry.tokens)
@@ -167,6 +184,10 @@ class Engine:
 
     def _scan_creations(self, from_block: int, to_block: int) -> None:
         """Pick up pools created by known factories; only allowlisted tokens (by address) are tracked."""
+        step = self.settings.max_log_range
+        while to_block - from_block + 1 > step:
+            self._scan_creations(from_block, from_block + step - 1)
+            from_block += step
         topics = [a.creation_event_topic() for a in self.adapters.values() if a.creation_event_topic()]
         logs = self.chain.w3.eth.get_logs(
             {
@@ -235,37 +256,62 @@ class Engine:
     def _touched(self, from_block: int, to_block: int) -> set[str]:
         if not self.pools:
             return set()
+        overlap_from = max(0, from_block - self.settings.log_overlap_blocks)
+        if to_block - overlap_from + 1 > self.settings.max_log_range:
+            self._seen_logs.clear()
+            return set(self.pools)  # after a stall: state is re-read anyway, so skip the log query
         topics = sorted({t for a in self.adapters.values() for t in a.change_topics()})
         logs = self.chain.w3.eth.get_logs(
             {
-                "fromBlock": from_block,
+                "fromBlock": overlap_from,
                 "toBlock": to_block,
                 "address": [checksum(p.address) for p in self.pools.values()],
                 "topics": [topics],
             }
         )
-        return {lg["address"].lower() for lg in logs}
+        touched = set()
+        for lg in logs:
+            key = (bytes(lg["transactionHash"]).hex(), int(lg["logIndex"]))
+            # Older logs count only if an earlier answer left them out. The first query has nothing to compare
+            # with, and what came before it is already in the state read at bootstrap.
+            if key not in self._seen_logs and (lg["blockNumber"] >= from_block or self._seen_logs_primed):
+                touched.add(lg["address"].lower())
+            self._seen_logs[key] = int(lg["blockNumber"])
+        self._seen_logs_primed = True
+        self._seen_logs = {
+            k: b for k, b in self._seen_logs.items() if b >= to_block - 2 * self.settings.log_overlap_blocks
+        }
+        return touched
 
     # ================================================================ main step
     def on_block(self, block: int) -> None:
         if self.last_block is not None and block <= self.last_block:
             return
-        self.reconcile(block)
         if self.last_block is None:
-            self.bootstrap(block)
+            self.bootstrap(block)  # first: receipts left pending by an earlier run need pool prices
+            self.reconcile(block)
             touched = set(self.pools)
         else:
+            self.reconcile(block)
             if self.ctx.discovery_from_block is not None:
                 self._scan_creations(self.last_block + 1, block)
             touched = self._touched(self.last_block + 1, block)
-            if touched:
+            if block - self._market_block >= self.settings.rediscover_blocks:
+                self._load_market(block)
+                touched = set(self.pools)
+            if touched or self._dirty:
                 self._refresh(list(self.pools.values()), block)
         self.blocks_covered += 1 if self.last_block is None else block - self.last_block
         self.last_block = block
         self.blocks_processed += 1
-        if touched:
-            pairs = {self.pools[k].pair_key for k in touched if k in self.pools}
-            self.evaluate(pairs, block)
+        self._dirty |= {self.pools[k].pair_key for k in touched if k in self.pools}
+        if self._dirty:
+            pairs, self._dirty = self._dirty, set()
+            try:
+                self.evaluate(pairs, block)  # may itself put pairs back that deserve another look
+            except Exception:
+                self._dirty |= pairs  # an RPC error must not lose the opportunity
+                raise
         self.store.set_status(
             last_block=block,
             last_update=time.time(),
@@ -282,11 +328,12 @@ class Engine:
                 bn = self.chain.block_number()
                 if self.last_block is None or bn > self.last_block:
                     self.on_block(bn)
-            except SendGuardError:
+            except (SendGuardError, WrongChainDatabase):
                 raise
             except Exception as exc:  # keep following the chain through transient RPC errors
-                log.warning("block loop error: %s", exc)
-                self.store.set_status(rpc_ok=False, last_error=str(exc)[:300], last_update=time.time())
+                err = self.chain.scrub(exc)[:300]
+                log.warning("block loop error: %s", err)
+                self.store.set_status(rpc_ok=False, last_error=err, last_update=time.time())
             if duration_s is not None and time.time() - start >= duration_s:
                 return
             if max_blocks is not None and self.blocks_processed >= max_blocks:
@@ -407,7 +454,8 @@ class Engine:
         return Candidate(cycle, trade, gas_units, gas_tok, min_extra, net_usd, base)
 
     def _execute(self, cand: Candidate, block: int, book: PriceBook) -> bool:
-        """Simulate a candidate and send it (or record why not). Returns True if a transaction was sent."""
+        """Simulate a candidate and send it (or record why not). Returns True if its pools are now taken: a
+        transaction was sent, or paper mode would have sent one."""
         s = self.settings
         cycle, trade, base = cand.cycle, cand.trade, cand.base
         gas_tok, min_extra = cand.gas_tok, cand.min_extra
@@ -424,22 +472,26 @@ class Engine:
                 predicted_net_usd=book.to_usd(trade.gross_profit - gas_tok, cycle.borrow),
                 min_profit=min_profit,
                 status=S.REJECTED,
-                reason=S.SIM_REVERTED,
-                detail=sim.error,
+                reason=S.SIM_REVERTED if sim.reverted else S.SIM_UNAVAILABLE,
+                detail=self.chain.scrub(sim.error),
             )
+            if not sim.reverted:
+                self._dirty.add(cycle.buy.pair_key)  # nobody answered: ask again on the next block
             return False
 
-        if sim.gas is not None:  # refine with the real gas estimate and the real L1 fee of these bytes
-            cost = self._gas_cost(sim.gas, block, built.calldata)
-            gas_tok = book.wei_to_token(cost.total_wei, cycle.borrow) or gas_tok
-            if net_profit(trade.gross_profit, gas_tok) < min_extra:
-                self._reject_cost(base, trade, gas_tok, min_extra, cycle, book, "simulation gas")
-                return False
-            if gas_tok + min_extra > min_profit:
-                min_profit = gas_tok + min_extra
-                built = build_execute(
-                    self.executor_contract, cycle, self.adapters, trade, min_profit, s.step_slippage_bps
-                )
+        # What the chain says now beats a quote that may be a few blocks old.
+        gross = trade.gross_profit if sim.profit is None else min(sim.profit, trade.gross_profit)
+        # Refine with the simulated gas and the L1 fee of the real calldata.
+        cost = self._gas_cost(sim.gas or cand.gas_units, block, built.calldata)
+        gas_tok = book.wei_to_token(cost.total_wei, cycle.borrow) or gas_tok
+        if net_profit(gross, gas_tok) < min_extra:
+            self._reject_cost(base, trade, gas_tok, min_extra, cycle, book, "simulation gas", gross)
+            return False
+        if gas_tok + min_extra > min_profit:
+            min_profit = gas_tok + min_extra
+            built = build_execute(
+                self.executor_contract, cycle, self.adapters, trade, min_profit, s.step_slippage_bps
+            )
 
         net = net_profit(trade.gross_profit, gas_tok)
         base = {
@@ -458,18 +510,23 @@ class Engine:
             self.store.add_opportunity(
                 **base, status=S.WOULD_EXECUTE, detail=detail or "paper mode: never signs"
             )
-            return False
+            return True
 
         borrow_usd = book.to_usd(trade.amount, cycle.borrow)
         gas_limit = int((sim.gas or cand.gas_units) * s.gas_limit_multiplier)
-        sent = self.ctx.sender.send(
-            self.ctx.executor,
-            built.calldata,
-            gas_limit,
-            self.chain.base_fee(block),
-            borrow_usd=borrow_usd,
-            cumulative_pnl_usd=self.store.cumulative_net_usd(),
-        )
+        try:
+            sent = self.ctx.sender.send(
+                self.ctx.executor,
+                built.calldata,
+                gas_limit,
+                self.chain.base_fee(block),
+                borrow_usd=borrow_usd,
+                cumulative_pnl_usd=self.store.cumulative_net_usd(),
+            )
+        except (SendRejected, TradeCapError) as exc:
+            self.store.add_opportunity(**base, status=S.REJECTED, reason=S.SEND_FAILED, detail=str(exc)[:200])
+            log.warning("send refused for %s: %s", cycle.label, exc)
+            return False
         opp_id = self.store.add_opportunity(**base, status=S.PENDING, detail=detail, tx_hash=sent.tx_hash)
         self.store.add_execution(
             opportunity_id=opp_id,
@@ -508,8 +565,10 @@ class Engine:
         cycle: Cycle,
         book: PriceBook,
         stage: str,
+        gross: int | None = None,
     ) -> None:
-        net = trade.gross_profit - gas_tok
+        gross = trade.gross_profit if gross is None else gross
+        net = gross - gas_tok
         self.store.add_opportunity(
             **base,
             gas_cost_token=gas_tok,
@@ -518,7 +577,7 @@ class Engine:
             min_profit=gas_tok + min_extra,
             status=S.REJECTED,
             reason=S.BELOW_MIN_PROFIT,
-            detail=f"gross {trade.gross_profit} < gas {gas_tok} + min profit {min_extra} ({stage})",
+            detail=f"gross {gross} < gas {gas_tok} + min profit {min_extra} ({stage})",
         )
 
     def _simulate(self, calldata: bytes, block: int) -> SimResult:
@@ -526,12 +585,9 @@ class Engine:
             return simulate_execute(
                 self.chain, self.ctx.executor, self.ctx.sender.address, calldata, "latest"
             )
-        try:
-            return simulate_with_override(
-                self.chain, self.registry.flash_lender, self.ctx.sim_owner, calldata, block
-            )
-        except Exception as exc:  # RPC without state-override support
-            return SimResult(False, error=f"{S.SIM_UNAVAILABLE}: {exc}"[:200])
+        return simulate_with_override(
+            self.chain, self.registry.flash_lender, self.ctx.sim_owner, calldata, block
+        )
 
     def _gas_cost(self, gas_units: int, block: int, calldata: bytes) -> GasCost:
         """L2 execution gas at this block's base fee + priority fee, plus the OP-stack L1 data fee.
@@ -561,8 +617,7 @@ class Engine:
             try:
                 rcpt = self.chain.w3.eth.get_transaction_receipt(ex["tx_hash"])
             except TransactionNotFound:
-                continue
-            if rcpt is None:
+                self._drop_if_lost(ex, block)
                 continue
             gas_used = int(rcpt["gasUsed"])
             gas_wei = gas_used * int(rcpt.get("effectiveGasPrice", 0)) + int(
@@ -609,7 +664,28 @@ class Engine:
                     ex["opportunity_id"], status=S.REVERTED, reason=S.STALE_STATE, detail=err
                 )
                 log.info("REVERTED %s: %s", ex["tx_hash"], err)
+                self._recheck(ex["tx_hash"])  # the gap may still be open, and nothing touched it
             self.in_flight.pop(ex["tx_hash"], None)
+
+    def _drop_if_lost(self, ex: dict[str, Any], block: int | None) -> None:
+        """Give up on a transaction no node knows any more, so that it stops locking its pools."""
+        if block is None or block - int(ex["sent_block"] or 0) <= self.settings.tx_drop_blocks:
+            return
+        try:
+            self.chain.w3.eth.get_transaction(ex["tx_hash"])
+            return  # still in a mempool
+        except TransactionNotFound:
+            pass
+        self.store.update_execution(ex["tx_hash"], status="dropped", error="never mined; unknown to the node")
+        self.store.update_opportunity(ex["opportunity_id"], status=S.REJECTED, reason=S.TX_DROPPED)
+        self._recheck(ex["tx_hash"])
+        self.in_flight.pop(ex["tx_hash"], None)
+        log.warning("DROPPED %s after %d blocks", ex["tx_hash"], self.settings.tx_drop_blocks)
+
+    def _recheck(self, tx_hash: str) -> None:
+        """Evaluate the pairs of a transaction that did not trade again, without waiting for a pool event."""
+        keys = self.in_flight.get(tx_hash, set())
+        self._dirty |= {self.pools[k].pair_key for k in keys if k in self.pools}
 
     def _revert_reason(self, tx_hash: str, block: int) -> str:
         """Replay the reverted tx at the end of its block to recover the revert reason."""
@@ -619,13 +695,4 @@ class Engine:
             return "reverted on-chain (replay succeeded: state changed within the block)"
         except Exception as exc:
             data = getattr(exc, "data", None)
-            return "reverted on-chain: " + (decode_revert(data) if data else str(exc)[:160])
-
-
-def _redact(url: str) -> str:
-    """Hide anything that looks like an API key in an RPC URL before storing/displaying it."""
-    from urllib.parse import urlparse
-
-    u = urlparse(url)
-    path = u.path if len(u.path) < 24 else u.path[:12] + "…"
-    return f"{u.scheme}://{u.hostname}{':' + str(u.port) if u.port else ''}{path}"
+            return "reverted on-chain: " + (decode_revert(data) if data else self.chain.scrub(exc)[:160])
