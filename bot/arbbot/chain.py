@@ -36,68 +36,69 @@ def is_loopback_url(url: str) -> bool:
 
 log = logging.getLogger(__name__)
 
-_RATE_LIMIT_CODES = {-32005, -32016, -32090, 429}
+_FAILOVER_CODES = {-32005, -32016, -32090, -32001, 429}
+_FAILOVER_PHRASES = ("rate limit", "too many requests", "block not found", "header not found", "unknown block")
 
 
-def _is_rate_limited(resp: RPCResponse) -> bool:
+def _endpoint_specific_error(resp: RPCResponse) -> bool:
+    """JSON-RPC errors that another endpoint may not have: throttling, or a head behind the block we asked for.
+    Reverts and invalid-argument errors are NOT in this set, so they are returned to the caller unchanged."""
     err = resp.get("error") if isinstance(resp, dict) else None
     if not isinstance(err, dict):
         return False
     msg = str(err.get("message", "")).lower()
-    return err.get("code") in _RATE_LIMIT_CODES or "rate limit" in msg or "too many requests" in msg
+    if err.get("code") == 3 or "revert" in msg:
+        return False
+    return err.get("code") in _FAILOVER_CODES or any(p in msg for p in _FAILOVER_PHRASES)
 
 
 class FailoverHTTPProvider(HTTPProvider):
-    """HTTP provider over several equivalent endpoints.
+    """HTTP provider over several equivalent endpoints, in order of preference.
 
-    Public Base RPCs throttle sustained load. On HTTP 429/5xx, connection errors, timeouts or a JSON-RPC
-    rate-limit error it moves to the next endpoint (with a short backoff once every endpoint was tried),
-    so a read-only follower keeps pace with the chain. Reverts and other JSON-RPC errors are returned as is.
+    Public Base RPCs throttle sustained load and lag each other by up to tens of blocks. Each request goes to
+    the most-preferred endpoint that is not cooling down. On HTTP errors, connection errors, timeouts,
+    throttling or "block not found", that endpoint cools down briefly and the request moves to the next one;
+    the preferred endpoint is used again as soon as its cooldown ends. Reverts are returned unchanged.
     """
 
-    def __init__(self, urls: Sequence[str], timeout: float = 30.0, max_rounds: int = 3) -> None:
+    def __init__(self, urls: Sequence[str], timeout: float = 30.0, max_rounds: int = 3,
+                 cooldown_s: float = 3.0) -> None:
         if not urls:
             raise ValueError("at least one RPC URL is required")
         super().__init__(urls[0], request_kwargs={"timeout": timeout}, exception_retry_configuration=None)
         self.urls = list(urls)
         self.max_rounds = max_rounds
-        self._active = 0
+        self.cooldown_s = cooldown_s
+        self._cool_until = [0.0] * len(self.urls)
         self.failovers = 0
 
-    @property
-    def active_url(self) -> str:
-        return self.urls[self._active]
-
-    def _advance(self, why: str) -> None:
-        if len(self.urls) > 1:
-            log.debug("rpc failover from endpoint #%d: %s", self._active, why)
-        self._active = (self._active + 1) % len(self.urls)
-        self.endpoint_uri = self.urls[self._active]  # type: ignore[assignment]
-        self.failovers += 1
+    def _order(self) -> list[int]:
+        now = time.monotonic()
+        ready = [i for i in range(len(self.urls)) if self._cool_until[i] <= now]
+        cooling = sorted((i for i in range(len(self.urls)) if self._cool_until[i] > now), key=self._cool_until.__getitem__)
+        return ready + cooling
 
     def make_request(self, method: RPCEndpoint, params: Any) -> RPCResponse:
-        attempts = self.max_rounds * len(self.urls)
         last_exc: Exception | None = None
-        resp: RPCResponse | None = None
-        for attempt in range(attempts):
-            try:
-                resp = super().make_request(method, params)
-            except requests.HTTPError as exc:
-                status = exc.response.status_code if exc.response is not None else 0
-                if status != 429 and status < 500:
-                    raise
-                last_exc = exc
-            except (requests.ConnectionError, requests.Timeout) as exc:
-                last_exc = exc
-            else:
-                if not _is_rate_limited(resp):
-                    return resp
-                last_exc = None
-            self._advance(str(last_exc or "json-rpc rate limit")[:120])
-            if (attempt + 1) % len(self.urls) == 0:
-                time.sleep(min(0.5 * 2 ** ((attempt + 1) // len(self.urls) - 1), 4.0))
-        if resp is not None and last_exc is None:
-            return resp
+        last_resp: RPCResponse | None = None
+        for rnd in range(self.max_rounds):
+            for i in self._order():
+                self.endpoint_uri = self.urls[i]  # type: ignore[assignment]
+                try:
+                    resp = super().make_request(method, params)
+                except (requests.HTTPError, requests.ConnectionError, requests.Timeout) as exc:
+                    last_exc, last_resp = exc, None
+                else:
+                    if not _endpoint_specific_error(resp):
+                        return resp
+                    last_exc, last_resp = None, resp
+                self._cool_until[i] = time.monotonic() + self.cooldown_s
+                self.failovers += 1
+                log.debug("rpc endpoint #%d failed %s: %s", i, method, str(last_exc or last_resp)[:160])
+            if len(self.urls) == 1 or rnd + 1 < self.max_rounds:
+                time.sleep(min(0.5 * 2**rnd, 4.0))
+        if last_resp is not None:
+            return last_resp
         assert last_exc is not None
         raise last_exc
 

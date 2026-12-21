@@ -45,18 +45,23 @@ def test_paper_mode_follows_live_base_and_never_signs(endpoints: list[str], tmp_
     store = Store(db)
     engine = Engine(EngineContext(settings, reg, chain, store, sender=None, executor=None))
 
-    start_head = chain.block_number()
     t0 = time.time()
     engine.run(duration_s=DURATION_S)
     elapsed = time.time() - t0
-    end_head = chain.block_number()
-    print(f"\n[paper] {engine.blocks_processed} head updates covering {engine.blocks_covered} blocks in "
-          f"{elapsed:.0f}s; chain moved {end_head - start_head} blocks; {chain.provider.failovers} failovers; "
-          f"opportunities {store.count_opportunities()}; reasons {store.rejection_reasons()}")
+    assert engine.last_block is not None
+    first = engine.last_block - engine.blocks_covered + 1
+    ts_first = int(chain.w3.eth.get_block(first)["timestamp"])
+    ts_last = int(chain.w3.eth.get_block(engine.last_block)["timestamp"])
+    lag_s = time.time() - ts_last
+    print(f"\n[paper] {engine.blocks_processed} head updates covering {engine.blocks_covered} blocks "
+          f"({ts_last - ts_first}s of chain time) in {elapsed:.0f}s; final lag {lag_s:.1f}s; "
+          f"{chain.provider.failovers} failovers; opportunities {store.count_opportunities()}; "
+          f"reasons {store.rejection_reasons()}")
 
-    # it kept up with the chain: covered (almost) every block the chain produced while it ran
+    # it kept up with the chain: block timestamps are the same on every endpoint, unlike their heads
     assert engine.blocks_processed >= 10
-    assert engine.blocks_covered >= 0.8 * (end_head - start_head)
+    assert ts_last - ts_first >= 0.7 * DURATION_S, "fell behind the chain"
+    assert lag_s <= 15, f"finished {lag_s:.0f}s behind the chain"
     assert len(engine.pools) >= 50
     assert store.status().get("rpc_ok") in (True, 1, "1", "True")
 
