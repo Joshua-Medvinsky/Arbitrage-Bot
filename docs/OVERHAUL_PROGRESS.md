@@ -21,10 +21,10 @@ Resume protocol: read this file, `docs/DECISIONS.md` and `git log --oneline` bef
 
 | Check | Result |
 |---|---|
-| `make verify` from a fresh clone of `origin/overhaul`, twice | VERIFY_ROW |
+| `make verify` from a fresh clone of `origin/overhaul`, twice | **pass / pass** at `fe61113`. Lint and types clean; forge 46/46; unit + integration 80; E2E 31 (scenarios 1–9, Playwright, operator run); 19/19 mutations killed. |
 | `make e2e-fork` (`rpc-probe` → `https://mainnet.base.org`) | **pass**. pytest 5/5: doctor; quote accuracy on 26 pools × 3 sizes, exact; induced arbitrage via real Aave; a real gap on untouched historical state (block 73,061,495, 4 trades, realised == predicted); sender refusal. forge fork 5/5. |
 | `make paper` (150 s, live Base, read-only) | **pass**. 47 head updates covering 752 blocks (150 s of chain time) in 151 s; final lag 1.3 s; 39 RPC failovers; 1,017 opportunities, all `rejected` (`no_edge` 757, `liquidity_too_low` 180, `below_min_profit` 80); **0 `would_execute`, 0 signed**. |
-| GitHub Actions | CI_ROW |
+| GitHub Actions | **pass** (run 50896424031). `make verify` 3m54s. Fork + paper 4m20s: fork pytest 5/5 (historical state included), forge fork 5/5, paper 90 s = 450 blocks, 983 rejections, 0 executions. On a cold cache the fork job took 11 min (run 50894143558). |
 | Historical backtest (docs/BACKTEST.md) | 43 real arbitrages replayed on exact state: 20 detected (holding $300.30 of the value), 20 correctly rejected ($0.28), 3 three-leg routes missed ($0.01). 22/22 fork executions realised == predicted. Kept after matching the winning priority fees: about **$0.56/day**. |
 | Operator walkthrough (README) | Deploy script → `arbbot run` as its own process on a Base fork. It took the gap opened by a 5 WETH swap, and the cold owner received exactly the predicted profit. |
 
