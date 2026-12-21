@@ -14,7 +14,7 @@ no_match_path = "test/fork/*"
 
 [profile.fork]
 match_path = "test/fork/*"
-no_match_path = ""
+no_match_path = "test/mocks/*" # must be set: the default profile excludes test/fork
 
 [fuzz]
 runs = 512

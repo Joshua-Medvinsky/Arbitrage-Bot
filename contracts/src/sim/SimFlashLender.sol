@@ -7,7 +7,9 @@ import {IFlashLoanSimpleReceiver} from "../interfaces/IAaveV3Pool.sol";
 
 /// @notice Local stand-in for the Aave V3 Pool's `flashLoanSimple`, used ONLY by the simulation environment.
 /// @dev Mirrors Aave V3 semantics that matter to a receiver:
-///      - premium = amount.percentMul(FLASHLOAN_PREMIUM_TOTAL), i.e. (amount * bps + 5000) / 10000 (half-up)
+///      - premium = ceil(amount * FLASHLOAN_PREMIUM_TOTAL / 1e4): the deployed Base pool (POOL_REVISION 12)
+///        rounds the premium UP (proven in test/fork/BaseFork.t.sol::test_aavePremiumRoundsUp), unlike the
+///        half-up percentMul of early Aave V3 releases
 ///      - funds are transferred to the receiver before the callback
 ///      - `initiator` passed to the callback is msg.sender of flashLoanSimple
 ///      - after the callback returns true, amount + premium is pulled with transferFrom
@@ -16,7 +18,6 @@ contract SimFlashLender {
     using SafeERC20 for IERC20;
 
     uint256 internal constant PERCENTAGE_FACTOR = 1e4;
-    uint256 internal constant HALF_PERCENTAGE_FACTOR = 0.5e4;
 
     // Name must match the Aave V3 Pool getter so the bot reads it the same way on both chains.
     // forge-lint: disable-next-line(mixed-case-variable)
@@ -43,7 +44,7 @@ contract SimFlashLender {
         bytes calldata params,
         uint16 /* referralCode */
     ) external {
-        uint256 premium = (amount * FLASHLOAN_PREMIUM_TOTAL + HALF_PERCENTAGE_FACTOR) / PERCENTAGE_FACTOR;
+        uint256 premium = (amount * FLASHLOAN_PREMIUM_TOTAL + PERCENTAGE_FACTOR - 1) / PERCENTAGE_FACTOR;
         IERC20(asset).safeTransfer(receiverAddress, amount);
         if (!IFlashLoanSimpleReceiver(receiverAddress)
                 .executeOperation(asset, amount, premium, msg.sender, params)) {

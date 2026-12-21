@@ -11,8 +11,12 @@ from arbbot.strategy.cycles import Cycle
 
 
 def flash_premium(amount: int, premium_bps: int) -> int:
-    """Aave V3 ``amount.percentMul(premium)``: half-up rounding on a 1e4 base."""
-    return (amount * premium_bps + 5_000) // 10_000
+    """Flash-loan premium as the deployed Aave V3 pool on Base charges it: ``ceil(amount * bps / 1e4)``.
+
+    Early Aave V3 releases used half-up ``percentMul``; the Base pool (POOL_REVISION 12) rounds up, which
+    contracts/test/fork/BaseFork.t.sol::test_aavePremiumRoundsUp pins against the real contract.
+    """
+    return -(-(amount * premium_bps) // 10_000)
 
 
 class Quoter:

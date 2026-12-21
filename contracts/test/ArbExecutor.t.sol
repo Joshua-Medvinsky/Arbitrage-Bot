@@ -68,7 +68,7 @@ contract ArbExecutorTest is Test {
     function _expectedProfit(uint256 amount) internal view returns (int256) {
         uint256 wethOut = cheapDex.getAmountOut(amount, address(usdc), address(weth));
         uint256 usdcBack = richDex.getAmountOut(wethOut, address(weth), address(usdc));
-        uint256 premium = (amount * PREMIUM_BPS + 5000) / 10000;
+        uint256 premium = _premium(amount);
         return int256(usdcBack) - int256(amount + premium);
     }
 
@@ -80,9 +80,7 @@ contract ArbExecutorTest is Test {
         assertGt(expected, 0, "scenario must be profitable");
 
         vm.expectEmit(true, true, false, true, address(executor));
-        emit ArbExecutor.ArbExecuted(
-            address(usdc), amount, (amount * PREMIUM_BPS + 5000) / 10000, uint256(expected), owner
-        );
+        emit ArbExecutor.ArbExecuted(address(usdc), amount, _premium(amount), uint256(expected), owner);
         vm.prank(owner);
         uint256 profit = executor.execute(address(usdc), amount, _route(cheapDex, richDex), 1);
 
@@ -94,10 +92,15 @@ contract ArbExecutorTest is Test {
         assertEq(weth.allowance(address(executor), address(richDex)), 0, "approval reset");
     }
 
-    function test_premiumRoundingMatchesAavePercentMul() public view {
-        // Aave percentMul rounds half up: (a*b + 5000) / 10000
-        assertEq((uint256(1) * PREMIUM_BPS + 5000) / 10000, 0);
-        assertEq((uint256(1000) * PREMIUM_BPS + 5000) / 10000, 1); // 0.5 -> 1
+    /// Same rounding as the deployed Base pool (ceil), see test/fork/BaseFork.t.sol::test_aavePremiumRoundsUp.
+    function _premium(uint256 amount) internal pure returns (uint256) {
+        return (amount * PREMIUM_BPS + 9_999) / 10_000;
+    }
+
+    function test_premiumRoundingMatchesDeployedAave() public view {
+        assertEq(_premium(1), 1); // any non-zero fraction rounds up
+        assertEq(_premium(84_542_127), 42_272); // 42271.06 -> 42272 (half-up would give 42271)
+        assertEq(_premium(2_000), 1); // exact
         assertEq(lender.FLASHLOAN_PREMIUM_TOTAL(), PREMIUM_BPS);
     }
 
