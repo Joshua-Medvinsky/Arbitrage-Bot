@@ -65,7 +65,7 @@ def test_quote_accuracy_against_onchain_and_real_swaps(fork: Anvil, tmp_path) ->
     checked = 0
     for pool in pools:
         adapter = engine.adapters[pool.dex]
-        for amount in (10**16, 10**18):  # 0.01 and 1 WETH
+        for amount in (10**16, 10**18, 123_456_789_012_345_679):  # 0.01, 1 and an odd 0.1234... WETH
             quote = engine.quoter.quote_many([(pool, reg.weth, amount)], block)[0]
             # (1) protocol's own quote
             if pool.kind == "uniswap_v2":
@@ -82,7 +82,7 @@ def test_quote_accuracy_against_onchain_and_real_swaps(fork: Anvil, tmp_path) ->
             fork.revert(snap)
             assert quote == out, f"{pool.label} {pool.address}: quote {quote} != real swap {out}"
             checked += 1
-    assert checked >= 2 * len(pools)
+    assert checked == 3 * len(pools)
 
 
 def _real_swap(node: Anvil, reg, adapter, pool, who: str, amount: int) -> int:  # type: ignore[no-untyped-def]

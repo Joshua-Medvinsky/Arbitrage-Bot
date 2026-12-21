@@ -81,11 +81,17 @@ def optimise_size(
     min_amount: int,
     max_amount: int,
     premium_bps: int,
-    rounds: int = 4,
+    rounds: int = 8,
     points: int = 12,
     block: int | str = "latest",
+    rel_tolerance: float = 1e-6,
 ) -> SizedTrade:
-    """Find the borrow size with the highest gross profit (profit is concave in size)."""
+    """Find the borrow size with the highest gross profit (profit is concave in size).
+
+    Round 1 samples a geometric grid over [min, max]; each later round samples a linear grid inside the
+    bracket around the best point, until the bracket is narrower than ``rel_tolerance`` of the size (or
+    ``rounds`` is reached). Each round is one batched quote per leg (no RPC at all for local-math pools).
+    """
     grid = _geometric(max(1, min_amount), max(min_amount, max_amount), points)
     best: SizedTrade | None = None
     for _ in range(rounds):
@@ -97,7 +103,7 @@ def optimise_size(
             best = trades[idx]
         lo = grid[idx - 1] if idx > 0 else grid[0]
         hi = grid[idx + 1] if idx + 1 < len(grid) else grid[-1]
-        if hi - lo <= 1:
+        if hi - lo <= max(1, int(best.amount * rel_tolerance)):
             break
         grid = _linear(lo, hi, points)
     assert best is not None
