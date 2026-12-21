@@ -84,12 +84,20 @@ class Engine:
         self.executor_contract = ctx.chain.w3.eth.contract(
             address=checksum(ctx.executor or "0x0000000000000000000000000000000000000001"), abi=executor_abi()
         )
-        self.blocks_processed = 0
+        self.blocks_processed = 0  # head updates handled (each covers every block since the previous one)
+        self.blocks_covered = 0
+        self._quiet: dict[str, tuple[str, object]] = {}  # cycle id -> last unsized rejection recorded
+        self.l1_oracle: str | None = None  # GasPriceOracle predeploy, if the chain has one
+        self._fee_block: int | None = None
+        self._base_fee = 0
+        self._l1_fees: dict[bytes, int] = {}
 
     # ================================================================ bootstrap / discovery
     def bootstrap(self, block: int) -> None:
         reg = self.registry
         self.premium_bps = int(self.chain.call(reg.flash_lender, abis.AAVE_POOL, "FLASHLOAN_PREMIUM_TOTAL", block=block))
+        oracle = reg.gas_price_oracle
+        self.l1_oracle = oracle if oracle and self.chain.has_code(oracle, block) else None
         self._discover_allowlisted(block)
         if self.ctx.discovery_from_block is not None and self.ctx.discovery_from_block <= block:
             self._scan_creations(self.ctx.discovery_from_block, block)
@@ -222,6 +230,7 @@ class Engine:
             touched = self._touched(self.last_block + 1, block)
             if touched:
                 self._refresh(list(self.pools.values()), block)
+        self.blocks_covered += 1 if self.last_block is None else block - self.last_block
         self.last_block = block
         self.blocks_processed += 1
         if touched:
@@ -295,20 +304,21 @@ class Engine:
             "edge_bps": edge * 10_000,
         }
         if edge <= 0:
-            self.store.add_opportunity(**base, status=S.REJECTED, reason=S.BELOW_MIN_PROFIT,
-                                       detail=f"price gap {gap_bps:.1f} bps does not cover pool fees + {self.premium_bps} bps flash premium")
+            self._reject_quiet(base, S.NO_EDGE, round(gap_bps),
+                               f"price gap {gap_bps:.1f} bps does not cover pool fees + {self.premium_bps} bps flash premium")
             return None
 
         # ---- liquidity floor
         for p in (cycle.buy, cycle.sell):
             usd = book.to_usd(p.reserve_of(cycle.borrow.address), cycle.borrow)
             if usd is None:
-                self.store.add_opportunity(**base, status=S.REJECTED, reason=S.NO_PRICE, detail=f"no USD price for {cycle.borrow.symbol}")
+                self._reject_quiet(base, S.NO_PRICE, None, f"no USD price for {cycle.borrow.symbol}")
                 return None
             if usd < s.min_pool_liquidity_usd:
-                self.store.add_opportunity(**base, status=S.REJECTED, reason=S.LIQUIDITY_TOO_LOW,
-                                           detail=f"{p.label} holds ${usd:,.0f} of {cycle.borrow.symbol} < ${s.min_pool_liquidity_usd:,.0f}")
+                self._reject_quiet(base, S.LIQUIDITY_TOO_LOW, (p.key, round(usd, -2)),
+                                   f"{p.label} holds ${usd:,.0f} of {cycle.borrow.symbol} < ${s.min_pool_liquidity_usd:,.0f}")
                 return None
+        self._quiet.pop(cycle.id, None)
 
         # ---- size
         lo = book.usd_to_token(s.min_borrow_usd, cycle.borrow) or 1
@@ -384,6 +394,18 @@ class Engine:
         log.info("SENT %s size=%s predicted=%s tx=%s", cycle.label, trade.amount, trade.gross_profit, sent.tx_hash)
         return True
 
+    def _reject_quiet(self, base: dict[str, Any], reason: str, key: object, detail: str) -> None:
+        """Record a cheap pre-sizing rejection only when it changes for this route.
+
+        Base produces a block every 200 ms; re-recording "pool X is empty" for the same route on every head
+        update would bury the rows that matter. Sized rejections and every execution are always recorded.
+        """
+        cid = base["cycle_id"]
+        if self._quiet.get(cid) == (reason, key):
+            return
+        self._quiet[cid] = (reason, key)
+        self.store.add_opportunity(**base, status=S.REJECTED, reason=reason, detail=detail)
+
     def _reject_cost(self, base: dict[str, Any], trade: SizedTrade, gas_tok: int, min_extra: int,
                      cycle: Cycle, book: PriceBook, stage: str) -> None:
         net = trade.gross_profit - gas_tok
@@ -402,9 +424,20 @@ class Engine:
             return SimResult(False, error=f"{S.SIM_UNAVAILABLE}: {exc}"[:200])
 
     def _gas_cost(self, gas_units: int, block: int, calldata: bytes) -> GasCost:
-        base_fee = self.chain.base_fee(block)
-        l1 = l1_fee_wei(self.chain, self.registry.gas_price_oracle, calldata, self.settings.fallback_l1_fee_wei)
-        return GasCost(gas_units, base_fee + self.settings.priority_fee_wei, l1)
+        """L2 execution gas at this block's base fee + priority fee, plus the OP-stack L1 data fee.
+
+        Base fee and L1 fee are fetched once per block (and per distinct calldata), not per candidate.
+        The pre-simulation estimate passes 900 zero bytes, which compress to almost nothing: a deliberate
+        LOWER bound on the L1 fee, so the cheap pre-filter never rejects a trade the exact check (real
+        calldata, after simulation) would accept.
+        """
+        if self._fee_block != block:
+            self._fee_block, self._base_fee, self._l1_fees = block, self.chain.base_fee(block), {}
+        l1 = self._l1_fees.get(calldata)
+        if l1 is None:
+            l1 = self._l1_fees[calldata] = l1_fee_wei(self.chain, self.l1_oracle, calldata,
+                                                      self.settings.fallback_l1_fee_wei)
+        return GasCost(gas_units, self._base_fee + self.settings.priority_fee_wei, l1)
 
     # ================================================================ receipts
     def reconcile(self, block: int | None = None) -> None:

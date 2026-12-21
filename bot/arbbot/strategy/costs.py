@@ -40,8 +40,11 @@ def effective_gas_price(base_fee_wei: int, priority_fee_wei: int) -> int:
 
 
 def l1_fee_wei(chain: Chain, oracle: str | None, unsigned_tx: bytes, fallback_wei: int) -> int:
-    """OP-stack L1 data fee for ``unsigned_tx``; ``fallback_wei`` on chains without the oracle predeploy."""
-    if oracle and chain.has_code(oracle):
+    """OP-stack L1 data fee for ``unsigned_tx``; ``fallback_wei`` when ``oracle`` is None (no predeploy).
+
+    The caller decides once whether the oracle exists (Engine.bootstrap), so this is one eth_call.
+    """
+    if oracle:
         return int(chain.call(oracle, abis.GAS_PRICE_ORACLE, "getL1Fee", unsigned_tx))
     return fallback_wei
 

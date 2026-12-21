@@ -11,6 +11,7 @@ Base's chain id, the trade under ``max_borrow_usd``, and cumulative realised PnL
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -29,8 +30,8 @@ def live_enabled(settings: Settings) -> bool:
     return settings.mode == "live" and settings.live == LIVE_OPT_IN_PHRASE
 
 
-def allowed_signing_chain_id(settings: Settings, rpc_chain_id: int, rpc_url: str) -> int:
-    """Return the chain id to sign with, or raise SendGuardError."""
+def allowed_signing_chain_id(settings: Settings, rpc_chain_id: int, rpc_url: str | Sequence[str]) -> int:
+    """Return the chain id to sign with, or raise SendGuardError. ``rpc_url`` may list several endpoints."""
     if settings.mode == "paper":
         raise SendGuardError("paper mode never signs transactions")
     if live_enabled(settings):
@@ -42,8 +43,9 @@ def allowed_signing_chain_id(settings: Settings, rpc_chain_id: int, rpc_url: str
             f"refusing to sign for chain {rpc_chain_id}: only the local anvil chain {LOCAL_CHAIN_ID} is allowed "
             f"(live trading requires mode=live and ARBBOT_LIVE={LIVE_OPT_IN_PHRASE})"
         )
-    if not is_loopback_url(rpc_url):
-        raise SendGuardError(f"refusing to sign: chain {LOCAL_CHAIN_ID} must be served from a loopback RPC, got {rpc_url}")
+    urls = [rpc_url] if isinstance(rpc_url, str) else list(rpc_url)
+    if not urls or not all(is_loopback_url(u) for u in urls):
+        raise SendGuardError(f"refusing to sign: chain {LOCAL_CHAIN_ID} must be served from a loopback RPC, got {urls}")
     return LOCAL_CHAIN_ID
 
 
@@ -60,7 +62,7 @@ class Sender:
     def __init__(self, chain: Chain, settings: Settings, private_key: str) -> None:
         self.chain = chain
         self.settings = settings
-        self.sign_chain_id = allowed_signing_chain_id(settings, chain.chain_id, chain.rpc_url)
+        self.sign_chain_id = allowed_signing_chain_id(settings, chain.chain_id, chain.rpc_urls)
         self.account: LocalAccount = Account.from_key(private_key)
 
     @property
@@ -86,7 +88,7 @@ class Sender:
         cumulative_pnl_usd: float = 0.0,
     ) -> SentTx:
         # Re-check on every send: the endpoint could have changed under us.
-        allowed = allowed_signing_chain_id(self.settings, self.chain.chain_id, self.chain.rpc_url)
+        allowed = allowed_signing_chain_id(self.settings, self.chain.chain_id, self.chain.rpc_urls)
         if allowed != self.sign_chain_id:
             raise SendGuardError("signing chain changed since start-up")
         self._check_live_caps(borrow_usd, cumulative_pnl_usd)

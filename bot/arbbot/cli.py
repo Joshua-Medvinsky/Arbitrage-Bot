@@ -34,6 +34,24 @@ def _pick_rpc(explicit: str | None, fork_block: int) -> str:
     return url
 
 
+def _healthy_rpcs(explicit: str | None) -> list[str]:
+    """Every endpoint that passes rpc-probe, best first: a read-only follower fails over between them."""
+    from arbbot.rpc_probe import probe
+
+    settings = load_settings()
+    if explicit or settings.rpc_url:
+        return [explicit or settings.rpc_url]  # type: ignore[list-item]
+    _, results = probe(settings.rpc_urls, DEFAULT_FORK_BLOCK, stop_at_first=False)
+    for r in results:
+        print(r.line())
+    ok = [r.url for r in results if r.ok]
+    if not ok:
+        print("rpc-probe: every candidate endpoint failed", file=sys.stderr)
+        raise SystemExit(3)
+    print(f"rpc-probe: following Base via {len(ok)} endpoint(s), failing over on rate limits")
+    return ok
+
+
 def cmd_rpc_probe(a: argparse.Namespace) -> int:
     from arbbot.rpc_probe import probe
 
@@ -79,14 +97,15 @@ def cmd_scenario(a: argparse.Namespace) -> int:
     return 0
 
 
-def _engine_for(rpc: str, network: str, db: Path, mode: str, sender_key: str | None, executor: str | None):  # type: ignore[no-untyped-def]
+def _engine_for(rpc: str | list[str], network: str, db: Path, mode: str, sender_key: str | None, executor: str | None):  # type: ignore[no-untyped-def]
     from arbbot.chain import Chain
     from arbbot.engine import Engine, EngineContext
     from arbbot.execution.sender import Sender
     from arbbot.registry import load_registry
     from arbbot.store import Store
 
-    settings = load_settings(mode=mode, network=network, rpc_url=rpc, db_path=db)
+    primary = rpc if isinstance(rpc, str) else rpc[0]
+    settings = load_settings(mode=mode, network=network, rpc_url=primary, db_path=db)
     reg = load_registry(network)
     chain = Chain(rpc, reg.multicall3)
     store = Store(db)
@@ -96,14 +115,16 @@ def _engine_for(rpc: str, network: str, db: Path, mode: str, sender_key: str | N
 
 def cmd_paper(a: argparse.Namespace) -> int:
     """Follow live Base read-only. Never signs."""
-    rpc = _pick_rpc(a.rpc, DEFAULT_FORK_BLOCK)
+    rpc = _healthy_rpcs(a.rpc)
     db = Path(a.db)
     engine, store = _engine_for(rpc, "base", db, "paper", None, None)
     start = time.time()
     engine.run(duration_s=a.duration, max_blocks=a.max_blocks)
     st = store.status()
     counts = store.count_opportunities()
-    print(f"\npaper run: {engine.blocks_processed} blocks in {time.time() - start:.0f}s "
+    print(f"\npaper run: {engine.blocks_processed} head updates covering {engine.blocks_covered} blocks "
+          f"in {time.time() - start:.0f}s, "
+          f"{engine.chain.provider.failovers} RPC failovers "
           f"(chain {st.get('last_block')}), pools tracked {len(engine.pools)}")
     print(f"opportunities by status: {counts or '{}'}")
     print(f"rejections by reason:    {store.rejection_reasons() or '{}'}")

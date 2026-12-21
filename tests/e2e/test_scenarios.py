@@ -54,8 +54,8 @@ def test_invariants(name: str) -> None:
     for o in r.opportunities:
         assert o["status"] in {S.EXECUTED, S.REJECTED, S.REVERTED}, o
         if o["status"] == S.REJECTED:
-            assert o["reason"] in {S.BELOW_MIN_PROFIT, S.LIQUIDITY_TOO_LOW, S.SIM_REVERTED, S.STALE_STATE,
-                                   S.NO_PRICE, S.IN_FLIGHT}, o
+            # anvil supports state overrides, so "simulation unavailable" must never happen here
+            assert o["reason"] in S.REJECTION_REASONS - {S.SIM_UNAVAILABLE}, o
 
     # 2. nothing left pending; every sent tx is accounted for
     assert all(e["status"] in ("success", "reverted") for e in r.executions)

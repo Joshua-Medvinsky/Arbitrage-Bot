@@ -96,6 +96,9 @@ STALE_STATE = "stale_state"
 NO_PRICE = "no_price"
 IN_FLIGHT = "in_flight"
 SIM_UNAVAILABLE = "sim_unavailable"
+REJECTION_REASONS = frozenset(
+    {BELOW_MIN_PROFIT, NO_EDGE, LIQUIDITY_TOO_LOW, SIM_REVERTED, STALE_STATE, NO_PRICE, IN_FLIGHT, SIM_UNAVAILABLE}
+)
 
 
 @dataclass
