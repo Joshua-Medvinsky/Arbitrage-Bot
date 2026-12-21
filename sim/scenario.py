@@ -26,7 +26,7 @@ from arbbot.chain import Chain, checksum
 from arbbot.config import load_settings
 from arbbot.engine import Engine, EngineContext
 from arbbot.execution.sender import Sender
-from arbbot.registry import registry_from_dict
+from arbbot.registry import load_registry
 from arbbot.store import Store
 from sim.anvil import Anvil
 from sim.deploy import SimEnv, deploy_environment, deploy_extra_token
@@ -195,7 +195,10 @@ def run_scenario(spec: ScenarioSpec | str, db_path: Path | None = None) -> Scena
     t0 = time.time()
     db_path = db_path or Path(tempfile.mkdtemp(prefix=f"arbbot-{spec.name}-")) / "arbbot.sqlite"
     with Anvil(base_fee_wei=spec.base_fee_wei) as node:
-        env = deploy_environment(node, premium_bps=spec.premium_bps)
+        # The deploy writes the local address book in registry/base.json's format, and the bot loads it
+        # through the same loader it uses for Base.
+        registry_path = db_path.parent / "registry-local.json"
+        env = deploy_environment(node, premium_bps=spec.premium_bps, registry_out=registry_path)
         for t in spec.extra_tokens:
             deploy_extra_token(env, t["id"], t["name"], t["symbol"], t["decimals"])
         _seed(env, spec.pools)
@@ -213,7 +216,7 @@ def run_scenario(spec: ScenarioSpec | str, db_path: Path | None = None) -> Scena
         nonce_before = env.w3.eth.get_transaction_count(bot)
         exec_before = {sym: env.balance(addr, env.executor) for sym, addr in allow.items()}
 
-        reg = registry_from_dict(env.registry)
+        reg = load_registry("local", registry_path)
         settings = load_settings(
             mode="scenario", network="local", rpc_url=node.url, db_path=db_path, **spec.settings
         )

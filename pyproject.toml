@@ -50,6 +50,8 @@ addopts = "-ra --strict-markers"
 line-length = 110
 target-version = "py312"
 src = ["bot", "sim", "tests"]
+# Vendored submodules (forge-std, OpenZeppelin) ship their own Python scripts; they are not ours to lint.
+extend-exclude = ["contracts/lib", "frontend/node_modules", "sim/node_modules"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]

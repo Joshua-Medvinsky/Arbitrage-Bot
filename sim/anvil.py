@@ -27,6 +27,13 @@ DEV_KEYS = [
 ]
 
 
+#: Hermetic chains run on a fixed timeline: genesis at this timestamp and exactly ``BLOCK_INTERVAL_S`` seconds
+#: per block. With wall-clock timestamps, whether two blocks share a second decides whether Uniswap V2/V3 write
+#: their price oracles, which changes gasUsed (and so net USD) from run to run.
+GENESIS_TIMESTAMP = 1_767_225_600  # 2026-01-01T00:00:00Z
+BLOCK_INTERVAL_S = 2
+
+
 def free_port() -> int:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
@@ -81,6 +88,8 @@ class Anvil:
             ]
             if self.fork_block is not None:
                 args += ["--fork-block-number", str(self.fork_block)]
+        else:
+            args += ["--timestamp", str(GENESIS_TIMESTAMP)]
         if self.base_fee_wei is not None:
             args += ["--block-base-fee-per-gas", str(self.base_fee_wei)]
         args += list(self.extra_args)
@@ -94,6 +103,8 @@ class Anvil:
                 )
             try:
                 if self.w3.eth.chain_id == LOCAL_CHAIN_ID:
+                    if not self.fork_url:
+                        self.rpc("anvil_setBlockTimestampInterval", [BLOCK_INTERVAL_S])
                     return self
             except Exception:
                 time.sleep(0.25)

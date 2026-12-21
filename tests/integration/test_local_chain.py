@@ -10,7 +10,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
-from sim.anvil import DEV_KEYS, Anvil
+from sim.anvil import BLOCK_INTERVAL_S, DEV_KEYS, GENESIS_TIMESTAMP, Anvil
 from sim.deploy import SimEnv, deploy_environment
 from web3 import Web3
 
@@ -34,6 +34,13 @@ def env() -> Iterator[SimEnv]:
         e.mint_v3("UniswapV3", "WETH", "USDC", 3000, 300, 900_000)
         e.mint_v3("UniswapV3", "WETH", "USDC", 3000, 100, 300_000, range_pct=3)  # ticks get crossed
         yield e
+
+
+def test_hermetic_chain_runs_on_a_fixed_timeline(env: SimEnv) -> None:
+    """Wall-clock timestamps would make Uniswap's oracle writes, and so gasUsed, vary from run to run."""
+    head = env.w3.eth.get_block("latest")
+    assert head["timestamp"] == GENESIS_TIMESTAMP + head["number"] * BLOCK_INTERVAL_S
+    assert env.w3.eth.get_block(env.node.mine())["timestamp"] == head["timestamp"] + BLOCK_INTERVAL_S
 
 
 def _engine(env: SimEnv, tmp_path: Path) -> Engine:
