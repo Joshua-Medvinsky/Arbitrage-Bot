@@ -334,7 +334,7 @@ def forge_artifact(contract: str, source: str | None = None, out_dir: Path | Non
     base = out_dir or (REPO_ROOT / "contracts" / "out")
     path = base / f"{source or contract}.sol" / f"{contract}.json"
     if not path.exists():
-        raise FileNotFoundError(f"{path} missing - run `make contracts` (forge build) first")
+        raise FileNotFoundError(f"{path} missing - run `make build` (forge build) first")
     data: dict[str, Any] = json.loads(path.read_text())
     return data
 

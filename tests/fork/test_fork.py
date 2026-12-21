@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 
 import pytest
+from eth_typing import ChecksumAddress
 from sim.anvil import Anvil
 from sim.fork import DEADLINE, run_induced_arb, wrap_weth
 from web3 import Web3
@@ -56,68 +57,85 @@ def test_quote_accuracy_against_onchain_and_real_swaps(fork: Anvil, tmp_path) ->
     engine.bootstrap(block)
     engine._refresh(list(engine.pools.values()), block)
 
-    weth, usdc = reg.weth.lower(), reg.usd_token.lower()
-    pools = [
-        p
-        for p in engine.pools.values()
-        if {p.token0.lower(), p.token1.lower()} == {weth, usdc} and engine.adapters[p.dex].has_liquidity(p)
-    ]
-    kinds = {p.kind for p in pools}
+    weth = reg.weth.lower()
+    # WETH/USDC on every venue, plus two other liquid WETH pairs (the brief's "a couple of other liquid pools")
+    partners = {
+        sym: reg.tokens.by_symbol_for_display(sym).address.lower() for sym in ("USDC", "cbBTC", "cbETH")
+    }
+    pools_by_pair = {
+        sym: [
+            p
+            for p in engine.pools.values()
+            if {p.token0.lower(), p.token1.lower()} == {weth, addr}
+            and engine.adapters[p.dex].has_liquidity(p)
+        ]
+        for sym, addr in partners.items()
+    }
+    kinds = {p.kind for p in pools_by_pair["USDC"]}
     assert {"uniswap_v3", "aerodrome_v2", "uniswap_v2"} <= kinds, kinds
+    for sym in ("cbBTC", "cbETH"):
+        assert len(pools_by_pair[sym]) >= 2, (
+            f"expected several liquid WETH/{sym} pools, got {pools_by_pair[sym]}"
+        )
 
     trader = Web3.to_checksum_address(fork.w3.eth.accounts[3])
     wrap_weth(fork, reg, trader, 50 * 10**18)
     checked = 0
-    for pool in pools:
-        adapter = engine.adapters[pool.dex]
-        for amount in (10**16, 10**18, 123_456_789_012_345_679):  # 0.01, 1 and an odd 0.1234... WETH
-            quote = engine.quoter.quote_many([(pool, reg.weth, amount)], block)[0]
-            # (1) protocol's own quote
-            if pool.kind == "uniswap_v2":
-                ref = chain.call(
-                    adapter.cfg.router, abis.UNI_V2_ROUTER, "getAmountsOut", amount, [reg.weth, reg.usd_token]
-                )[1]
-            elif pool.kind == "aerodrome_v2":
-                ref = chain.call(pool.address, abis.AERO_POOL, "getAmountOut", amount, reg.weth)
-            else:
-                ref = chain.call(
-                    adapter.cfg.quoter,
-                    abis.UNI_V3_QUOTER_V2,
-                    "quoteExactInputSingle",
-                    (reg.weth, reg.usd_token, amount, pool.fee, 0),
-                )[0]
-            assert quote == ref, f"{pool.label} {pool.address}: adapter {quote} != protocol {ref}"
-            # (2) a real swap through the real router, then roll back
-            snap = fork.snapshot()
-            out = _real_swap(fork, reg, adapter, pool, trader, amount)
-            fork.revert(snap)
-            assert quote == out, f"{pool.label} {pool.address}: quote {quote} != real swap {out}"
-            checked += 1
-    assert checked == 3 * len(pools)
+    for sym, pools in pools_by_pair.items():
+        token_out = Web3.to_checksum_address(partners[sym])
+        for pool in pools:
+            adapter = engine.adapters[pool.dex]
+            for amount in (10**16, 10**18, 123_456_789_012_345_679):  # 0.01, 1 and an odd 0.1234... WETH
+                quote = engine.quoter.quote_many([(pool, reg.weth, amount)], block)[0]
+                # (1) protocol's own quote
+                if pool.kind == "uniswap_v2":
+                    ref = chain.call(
+                        adapter.cfg.router, abis.UNI_V2_ROUTER, "getAmountsOut", amount, [reg.weth, token_out]
+                    )[1]
+                elif pool.kind == "aerodrome_v2":
+                    ref = chain.call(pool.address, abis.AERO_POOL, "getAmountOut", amount, reg.weth)
+                else:
+                    ref = chain.call(
+                        adapter.cfg.quoter,
+                        abis.UNI_V3_QUOTER_V2,
+                        "quoteExactInputSingle",
+                        (reg.weth, token_out, amount, pool.fee, 0),
+                    )[0]
+                assert quote == ref, f"{pool.label} {pool.address}: adapter {quote} != protocol {ref}"
+                # (2) a real swap through the real router, then roll back
+                snap = fork.snapshot()
+                out = _real_swap(fork, reg, adapter, pool, trader, amount, token_out)
+                fork.revert(snap)
+                assert quote == out, f"{pool.label} {pool.address}: quote {quote} != real swap {out}"
+                checked += 1
+        print(
+            f"  quote accuracy WETH/{sym}: {len(pools)} pools x 3 sizes exact ({sorted({p.label for p in pools})})"
+        )
+    assert checked == 3 * sum(len(v) for v in pools_by_pair.values())
 
 
-def _real_swap(node: Anvil, reg, adapter, pool, who: str, amount: int) -> int:  # type: ignore[no-untyped-def]
+def _real_swap(node: Anvil, reg, adapter, pool, who: str, amount: int, token_out: ChecksumAddress) -> int:  # type: ignore[no-untyped-def]
     w3 = node.w3
     weth = w3.eth.contract(address=reg.weth, abi=abis.ERC20)
-    usdc = w3.eth.contract(address=reg.usd_token, abi=abis.ERC20)
+    out_token = w3.eth.contract(address=token_out, abi=abis.ERC20)
     router = adapter.cfg.router
     w3.eth.wait_for_transaction_receipt(weth.functions.approve(router, amount).transact({"from": who}))
-    before = usdc.functions.balanceOf(who).call()
+    before = out_token.functions.balanceOf(who).call()
     if pool.kind == "uniswap_v2":
         fn = w3.eth.contract(address=router, abi=abis.UNI_V2_ROUTER).functions.swapExactTokensForTokens(
-            amount, 0, [reg.weth, reg.usd_token], who, DEADLINE
+            amount, 0, [reg.weth, token_out], who, DEADLINE
         )
     elif pool.kind == "aerodrome_v2":
         fn = w3.eth.contract(address=router, abi=abis.AERO_ROUTER).functions.swapExactTokensForTokens(
-            amount, 0, [(reg.weth, reg.usd_token, pool.stable, adapter.cfg.factory)], who, DEADLINE
+            amount, 0, [(reg.weth, token_out, pool.stable, adapter.cfg.factory)], who, DEADLINE
         )
     else:
         fn = w3.eth.contract(address=router, abi=abis.SWAP_ROUTER_02).functions.exactInputSingle(
-            (reg.weth, reg.usd_token, pool.fee, who, amount, 0, 0)
+            (reg.weth, token_out, pool.fee, who, amount, 0, 0)
         )
     r = w3.eth.wait_for_transaction_receipt(fn.transact({"from": who}))
     assert r["status"] == 1
-    return int(usdc.functions.balanceOf(who).call() - before)
+    return int(out_token.functions.balanceOf(who).call() - before)
 
 
 def test_induced_arbitrage_with_real_aave_and_routers(tmp_path) -> None:  # type: ignore[no-untyped-def]
