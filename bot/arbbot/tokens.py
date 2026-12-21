@@ -24,7 +24,7 @@ class Token:
         return self.address.lower()
 
     def to_units(self, amount: float) -> int:
-        return int(round(amount * 10**self.decimals))
+        return round(amount * 10**self.decimals)
 
     def from_units(self, amount: int) -> float:
         return amount / 10**self.decimals

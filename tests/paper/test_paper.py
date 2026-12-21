@@ -9,6 +9,7 @@ import os
 import time
 
 import pytest
+from sim.anvil import DEV_KEYS
 
 from arbbot import store as S
 from arbbot.chain import Chain
@@ -18,7 +19,6 @@ from arbbot.execution.sender import Sender, SendGuardError
 from arbbot.registry import load_registry
 from arbbot.rpc_probe import probe
 from arbbot.store import Store
-from sim.anvil import DEV_KEYS
 
 pytestmark = pytest.mark.paper
 
@@ -32,7 +32,9 @@ def endpoints() -> list[str]:
     _, results = probe(urls, DEFAULT_FORK_BLOCK, stop_at_first=False)
     ok = [r.url for r in results if r.ok]
     if not ok:
-        pytest.skip("rpc-probe: every candidate Base endpoint failed:\n" + "\n".join(r.line() for r in results))
+        pytest.skip(
+            "rpc-probe: every candidate Base endpoint failed:\n" + "\n".join(r.line() for r in results)
+        )
     return ok
 
 
@@ -53,10 +55,12 @@ def test_paper_mode_follows_live_base_and_never_signs(endpoints: list[str], tmp_
     ts_first = int(chain.w3.eth.get_block(first)["timestamp"])
     ts_last = int(chain.w3.eth.get_block(engine.last_block)["timestamp"])
     lag_s = time.time() - ts_last
-    print(f"\n[paper] {engine.blocks_processed} head updates covering {engine.blocks_covered} blocks "
-          f"({ts_last - ts_first}s of chain time) in {elapsed:.0f}s; final lag {lag_s:.1f}s; "
-          f"{chain.provider.failovers} failovers; opportunities {store.count_opportunities()}; "
-          f"reasons {store.rejection_reasons()}")
+    print(
+        f"\n[paper] {engine.blocks_processed} head updates covering {engine.blocks_covered} blocks "
+        f"({ts_last - ts_first}s of chain time) in {elapsed:.0f}s; final lag {lag_s:.1f}s; "
+        f"{chain.provider.failovers} failovers; opportunities {store.count_opportunities()}; "
+        f"reasons {store.rejection_reasons()}"
+    )
 
     # it kept up with the chain: block timestamps are the same on every endpoint, unlike their heads
     assert engine.blocks_processed >= 10
@@ -80,7 +84,9 @@ def test_paper_mode_follows_live_base_and_never_signs(endpoints: list[str], tmp_
 
 def test_sender_refuses_live_base_in_paper_mode(endpoints: list[str], tmp_path) -> None:  # type: ignore[no-untyped-def]
     chain = Chain(endpoints, load_registry("base").multicall3)
-    settings = load_settings(mode="paper", network="base", rpc_url=endpoints[0], db_path=tmp_path / "x.sqlite")
+    settings = load_settings(
+        mode="paper", network="base", rpc_url=endpoints[0], db_path=tmp_path / "x.sqlite"
+    )
     with pytest.raises(SendGuardError, match="paper mode never signs"):
         Sender(chain, settings, DEV_KEYS[1])
     settings = load_settings(mode="fork", network="base", rpc_url=endpoints[0], db_path=tmp_path / "x.sqlite")

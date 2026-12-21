@@ -74,7 +74,10 @@ class Pool:
         if self.kind == "uniswap_v3":
             if self.sqrt_price_x96 == 0:
                 return (0, 0)
-            return (self.liquidity * 2**96 // self.sqrt_price_x96, self.liquidity * self.sqrt_price_x96 // 2**96)
+            return (
+                self.liquidity * 2**96 // self.sqrt_price_x96,
+                self.liquidity * self.sqrt_price_x96 // 2**96,
+            )
         return (self.reserve0, self.reserve1)
 
     def reserve_of(self, token: str) -> int:

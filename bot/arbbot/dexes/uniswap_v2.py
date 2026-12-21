@@ -12,7 +12,9 @@ from arbbot.chain import Call, checksum
 from arbbot.dexes.base import ZERO_ADDRESS, DexAdapter, DexKind, Pool, StepTuple
 
 SYNC_V2 = "0x" + Web3.keccak(text="Sync(uint112,uint112)").hex().removeprefix("0x")
-PAIR_CREATED = "0x" + Web3.keccak(text="PairCreated(address,address,address,uint256)").hex().removeprefix("0x")
+PAIR_CREATED = "0x" + Web3.keccak(text="PairCreated(address,address,address,uint256)").hex().removeprefix(
+    "0x"
+)
 
 
 def v2_amount_out(amount_in: int, reserve_in: int, reserve_out: int, fee_bps: int) -> int:
@@ -33,7 +35,9 @@ class UniswapV2Adapter(DexAdapter):
         return self.cfg.fee_bps if self.cfg.fee_bps is not None else 30
 
     def discovery_calls(self, token_a: str, token_b: str) -> list[tuple[Call, dict[str, Any]]]:
-        return [(self.chain.make_call(self.cfg.factory, abis.UNI_V2_FACTORY, "getPair", token_a, token_b), {})]
+        return [
+            (self.chain.make_call(self.cfg.factory, abis.UNI_V2_FACTORY, "getPair", token_a, token_b), {})
+        ]
 
     def make_pool(self, address: str, token0: str, token1: str, meta: dict[str, Any]) -> Pool:
         return Pool(self.name, self.kind, checksum(address), checksum(token0), checksum(token1), self.fee_bps)
@@ -61,13 +65,17 @@ class UniswapV2Adapter(DexAdapter):
         return [SYNC_V2]
 
     def marginal_rate(self, pool: Pool, token_in: str) -> float:
-        r_in, r_out = (pool.reserve0, pool.reserve1) if pool.is_token0(token_in) else (pool.reserve1, pool.reserve0)
+        r_in, r_out = (
+            (pool.reserve0, pool.reserve1) if pool.is_token0(token_in) else (pool.reserve1, pool.reserve0)
+        )
         if r_in == 0:
             return 0.0
         return (r_out / r_in) * (1 - pool.fee / 10_000)
 
     def quote_local(self, pool: Pool, token_in: str, amount_in: int) -> int | None:
-        r_in, r_out = (pool.reserve0, pool.reserve1) if pool.is_token0(token_in) else (pool.reserve1, pool.reserve0)
+        r_in, r_out = (
+            (pool.reserve0, pool.reserve1) if pool.is_token0(token_in) else (pool.reserve1, pool.reserve0)
+        )
         return v2_amount_out(amount_in, r_in, r_out, pool.fee)
 
     def has_liquidity(self, pool: Pool) -> bool:
@@ -75,6 +83,12 @@ class UniswapV2Adapter(DexAdapter):
 
     def step(self, pool: Pool, token_in: str, min_out: int) -> StepTuple:
         return (
-            int(self.dex_kind), self.cfg.router, checksum(token_in), checksum(pool.other(token_in)),
-            0, False, ZERO_ADDRESS, int(min_out),
+            int(self.dex_kind),
+            self.cfg.router,
+            checksum(token_in),
+            checksum(pool.other(token_in)),
+            0,
+            False,
+            ZERO_ADDRESS,
+            int(min_out),
         )

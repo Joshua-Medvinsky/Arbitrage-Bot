@@ -97,7 +97,16 @@ NO_PRICE = "no_price"
 IN_FLIGHT = "in_flight"
 SIM_UNAVAILABLE = "sim_unavailable"
 REJECTION_REASONS = frozenset(
-    {BELOW_MIN_PROFIT, NO_EDGE, LIQUIDITY_TOO_LOW, SIM_REVERTED, STALE_STATE, NO_PRICE, IN_FLIGHT, SIM_UNAVAILABLE}
+    {
+        BELOW_MIN_PROFIT,
+        NO_EDGE,
+        LIQUIDITY_TOO_LOW,
+        SIM_REVERTED,
+        STALE_STATE,
+        NO_PRICE,
+        IN_FLIGHT,
+        SIM_UNAVAILABLE,
+    }
 )
 
 
@@ -137,9 +146,18 @@ class Store:
         ).fetchall()
         out: dict[str, dict[str, Any]] = {}
         for r in rows:
-            d = out.setdefault(r["borrow_token"], {"token": r["borrow_token"], "symbol": r["borrow_symbol"],
-                                                   "decimals": r["borrow_decimals"], "success": 0, "reverted": 0,
-                                                   "realized_profit": 0, "net_usd": 0.0})
+            d = out.setdefault(
+                r["borrow_token"],
+                {
+                    "token": r["borrow_token"],
+                    "symbol": r["borrow_symbol"],
+                    "decimals": r["borrow_decimals"],
+                    "success": 0,
+                    "reverted": 0,
+                    "realized_profit": 0,
+                    "net_usd": 0.0,
+                },
+            )
             d["success" if r["status"] == "success" else "reverted"] += 1
             if r["status"] == "success":
                 d["realized_profit"] += int(r["realized_profit"] or 0)
@@ -171,8 +189,18 @@ class Store:
                 """INSERT INTO pools(address, dex, kind, token0, token1, fee, stable, label, tracked, note)
                    VALUES(?,?,?,?,?,?,?,?,?,?)
                    ON CONFLICT(address) DO UPDATE SET tracked=excluded.tracked, note=excluded.note, fee=excluded.fee""",
-                (pool.address, pool.dex, pool.kind, pool.token0, pool.token1, pool.fee, int(pool.stable), pool.label,
-                 int(tracked), note),
+                (
+                    pool.address,
+                    pool.dex,
+                    pool.kind,
+                    pool.token0,
+                    pool.token1,
+                    pool.fee,
+                    int(pool.stable),
+                    pool.label,
+                    int(tracked),
+                    note,
+                ),
             )
 
     def pools(self) -> list[dict[str, Any]]:
@@ -181,7 +209,15 @@ class Store:
     # ---------------------------------------------------------------- opportunities
     def add_opportunity(self, **f: Any) -> int:
         f.setdefault("ts", time.time())
-        for k in ("amount", "gross_profit", "premium", "gas_cost_token", "predicted_net", "min_profit", "simulated_profit"):
+        for k in (
+            "amount",
+            "gross_profit",
+            "premium",
+            "gas_cost_token",
+            "predicted_net",
+            "min_profit",
+            "simulated_profit",
+        ):
             if f.get(k) is not None:
                 f[k] = str(int(f[k]))
         if isinstance(f.get("pools"), list):
@@ -199,7 +235,9 @@ class Store:
         with self._lock:
             self._db.execute(f"UPDATE opportunities SET {sets} WHERE id=?", (*f.values(), opp_id))
 
-    def opportunities(self, limit: int = 200, after_id: int = 0, status: str | None = None) -> list[dict[str, Any]]:
+    def opportunities(
+        self, limit: int = 200, after_id: int = 0, status: str | None = None
+    ) -> list[dict[str, Any]]:
         q = "SELECT * FROM opportunities WHERE id > ?"
         args: list[Any] = [after_id]
         if status:
@@ -222,7 +260,14 @@ class Store:
     # ---------------------------------------------------------------- executions
     def add_execution(self, **f: Any) -> int:
         f.setdefault("ts", time.time())
-        for k in ("amount", "predicted_profit", "realized_profit", "gas_cost_wei", "gas_cost_token", "realized_net"):
+        for k in (
+            "amount",
+            "predicted_profit",
+            "realized_profit",
+            "gas_cost_wei",
+            "gas_cost_token",
+            "realized_net",
+        ):
             if f.get(k) is not None:
                 f[k] = str(int(f[k]))
         cols = ", ".join(f)
@@ -239,10 +284,14 @@ class Store:
         with self._lock:
             self._db.execute(f"UPDATE executions SET {sets} WHERE tx_hash=?", (*f.values(), tx_hash))
 
-    def executions(self, limit: int = 200, after_id: int = 0, status: str | None = None) -> list[dict[str, Any]]:
+    def executions(
+        self, limit: int = 200, after_id: int = 0, status: str | None = None
+    ) -> list[dict[str, Any]]:
         """Newest first, with the route of the opportunity each execution came from."""
-        q = ("SELECT e.*, o.route AS route FROM executions e LEFT JOIN opportunities o ON o.id = e.opportunity_id "
-             "WHERE e.id > ?")
+        q = (
+            "SELECT e.*, o.route AS route FROM executions e LEFT JOIN opportunities o ON o.id = e.opportunity_id "
+            "WHERE e.id > ?"
+        )
         args: list[Any] = [after_id]
         if status:
             q += " AND e.status = ?"
@@ -252,7 +301,9 @@ class Store:
         return [dict(r) for r in self._db.execute(q, args)]
 
     def pending_executions(self) -> list[dict[str, Any]]:
-        return [dict(r) for r in self._db.execute("SELECT * FROM executions WHERE status='pending' ORDER BY id")]
+        return [
+            dict(r) for r in self._db.execute("SELECT * FROM executions WHERE status='pending' ORDER BY id")
+        ]
 
     def pnl_series(self) -> list[dict[str, Any]]:
         """Cumulative realised net PnL (USD) over mined executions, oldest first."""
@@ -264,14 +315,25 @@ class Store:
         out = []
         for r in rows:
             total += float(r["realized_net_usd"] or 0.0)
-            out.append({"id": r["id"], "ts": r["ts"], "block": r["block"], "tx_hash": r["tx_hash"],
-                        "status": r["status"], "net_usd": r["realized_net_usd"], "cumulative_usd": total})
+            out.append(
+                {
+                    "id": r["id"],
+                    "ts": r["ts"],
+                    "block": r["block"],
+                    "tx_hash": r["tx_hash"],
+                    "status": r["status"],
+                    "net_usd": r["realized_net_usd"],
+                    "cumulative_usd": total,
+                }
+            )
         return out
 
     def realized_by_token(self) -> dict[str, int]:
         """Sum of realised profit (token units, before gas) per borrow token over successful executions."""
         out: dict[str, int] = {}
-        for r in self._db.execute("SELECT borrow_token, realized_profit FROM executions WHERE status='success'"):
+        for r in self._db.execute(
+            "SELECT borrow_token, realized_profit FROM executions WHERE status='success'"
+        ):
             out[r["borrow_token"]] = out.get(r["borrow_token"], 0) + int(r["realized_profit"] or 0)
         return out
 

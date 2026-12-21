@@ -73,7 +73,9 @@ class Engine:
         self.registry = ctx.registry
         self.chain = ctx.chain
         self.store = ctx.store
-        self.adapters: dict[str, DexAdapter] = {d.name: make_adapter(d, ctx.chain) for d in ctx.registry.dexes}
+        self.adapters: dict[str, DexAdapter] = {
+            d.name: make_adapter(d, ctx.chain) for d in ctx.registry.dexes
+        }
         self._by_factory = {a.cfg.factory.lower(): a for a in self.adapters.values()}
         self.pools: dict[str, Pool] = {}
         self.ignored_pools: dict[str, str] = {}
@@ -95,7 +97,9 @@ class Engine:
     # ================================================================ bootstrap / discovery
     def bootstrap(self, block: int) -> None:
         reg = self.registry
-        self.premium_bps = int(self.chain.call(reg.flash_lender, abis.AAVE_POOL, "FLASHLOAN_PREMIUM_TOTAL", block=block))
+        self.premium_bps = int(
+            self.chain.call(reg.flash_lender, abis.AAVE_POOL, "FLASHLOAN_PREMIUM_TOTAL", block=block)
+        )
         oracle = reg.gas_price_oracle
         self.l1_oracle = oracle if oracle and self.chain.has_code(oracle, block) else None
         self._discover_allowlisted(block)
@@ -115,7 +119,12 @@ class Engine:
             started_at=time.time(),
             config=self.settings.public_view(),
         )
-        log.info("bootstrap: %d pools tracked, %d ignored, premium %d bps", len(self.pools), len(self.ignored_pools), self.premium_bps)
+        log.info(
+            "bootstrap: %d pools tracked, %d ignored, premium %d bps",
+            len(self.pools),
+            len(self.ignored_pools),
+            self.premium_bps,
+        )
 
     def _discover_allowlisted(self, block: int) -> None:
         tokens = list(self.registry.tokens)
@@ -134,7 +143,9 @@ class Engine:
             new.append(self._track(adapter, addr, t0, t1, meta))
         self._resolve_fees(new, block)
 
-    def _track(self, adapter: DexAdapter, address: str, token0: str, token1: str, meta: dict[str, Any]) -> Pool:
+    def _track(
+        self, adapter: DexAdapter, address: str, token0: str, token1: str, meta: dict[str, Any]
+    ) -> Pool:
         pool = adapter.make_pool(address, token0, token1, meta)
         tok0, tok1 = self.registry.tokens.require(token0), self.registry.tokens.require(token1)
         pool.decimals0, pool.decimals1 = tok0.decimals, tok1.decimals
@@ -161,17 +172,24 @@ class Engine:
             {
                 "fromBlock": from_block,
                 "toBlock": to_block,
-                "address": [a.cfg.factory for a in self.adapters.values()],
+                "address": [checksum(a.cfg.factory) for a in self.adapters.values()],
                 "topics": [topics],
             }
         )
         decoded_logs = []
         for lg in logs:
             adapter = self._by_factory.get(lg["address"].lower())
-            if adapter is None or "0x" + lg["topics"][0].hex().removeprefix("0x") != adapter.creation_event_topic():
+            if (
+                adapter is None
+                or "0x" + lg["topics"][0].hex().removeprefix("0x") != adapter.creation_event_topic()
+            ):
                 continue
             decoded = adapter.decode_creation_log(dict(lg))
-            if decoded is None or decoded[0].lower() in self.pools or decoded[0].lower() in self.ignored_pools:
+            if (
+                decoded is None
+                or decoded[0].lower() in self.pools
+                or decoded[0].lower() in self.ignored_pools
+            ):
                 continue
             decoded_logs.append((adapter, decoded))
         symbols = self._symbols({t for _, d in decoded_logs for t in (d[1], d[2])}, to_block)
@@ -180,7 +198,11 @@ class Engine:
             tok0 = self.registry.tokens.identify(t0, symbols.get(t0.lower()))
             tok1 = self.registry.tokens.identify(t1, symbols.get(t1.lower()))
             if tok0 is None or tok1 is None:
-                unknown = [f"{t} (symbol {symbols.get(t.lower())!r})" for t, tok in ((t0, tok0), (t1, tok1)) if tok is None]
+                unknown = [
+                    f"{t} (symbol {symbols.get(t.lower())!r})"
+                    for t, tok in ((t0, tok0), (t1, tok1))
+                    if tok is None
+                ]
                 note = f"ignored: token(s) not allowlisted by address: {', '.join(unknown)}"
                 self.ignored_pools[pool_addr.lower()] = note
                 self.store.upsert_pool(adapter.make_pool(pool_addr, t0, t1, meta), tracked=False, note=note)
@@ -192,7 +214,9 @@ class Engine:
     def _symbols(self, addresses: set[str], block: int) -> dict[str, str]:
         """Self-reported symbol() of each token (for logs only)."""
         addrs = sorted(addresses)
-        res = self.chain.multicall([self.chain.make_call(a, abis.ERC20, "symbol") for a in addrs], block=block)
+        res = self.chain.multicall(
+            [self.chain.make_call(a, abis.ERC20, "symbol") for a in addrs], block=block
+        )
         return {a.lower(): (v if ok else "?") for a, (ok, v) in zip(addrs, res, strict=True)}
 
     # ================================================================ state
@@ -213,7 +237,12 @@ class Engine:
             return set()
         topics = sorted({t for a in self.adapters.values() for t in a.change_topics()})
         logs = self.chain.w3.eth.get_logs(
-            {"fromBlock": from_block, "toBlock": to_block, "address": [p.address for p in self.pools.values()], "topics": [topics]}
+            {
+                "fromBlock": from_block,
+                "toBlock": to_block,
+                "address": [checksum(p.address) for p in self.pools.values()],
+                "topics": [topics],
+            }
         )
         return {lg["address"].lower() for lg in logs}
 
@@ -237,8 +266,13 @@ class Engine:
         if touched:
             pairs = {self.pools[k].pair_key for k in touched if k in self.pools}
             self.evaluate(pairs, block)
-        self.store.set_status(last_block=block, last_update=time.time(), blocks_processed=self.blocks_processed,
-                              rpc_ok=True, pools_tracked=len(self.pools))
+        self.store.set_status(
+            last_block=block,
+            last_update=time.time(),
+            blocks_processed=self.blocks_processed,
+            rpc_ok=True,
+            pools_tracked=len(self.pools),
+        )
 
     def run(self, duration_s: float | None = None, max_blocks: int | None = None) -> None:
         """Follow the chain head until ``duration_s`` elapses or ``max_blocks`` blocks were processed."""
@@ -266,7 +300,8 @@ class Engine:
         by_pair = group_by_pair(live_pools)
         book = PriceBook(live_pools, self.registry.weth_token, self.registry.usd)
         candidates = [
-            c for cycle in enumerate_cycles(by_pair, self.registry.tokens, only_pairs=pairs)
+            c
+            for cycle in enumerate_cycles(by_pair, self.registry.tokens, only_pairs=pairs)
             if (c := self._assess(cycle, block, book)) is not None
         ]
         candidates.sort(key=lambda c: c.expected_net_usd, reverse=True)
@@ -274,15 +309,23 @@ class Engine:
         for cand in candidates:
             pools = {cand.cycle.buy.key, cand.cycle.sell.key}
             if pools & busy:
-                self.store.add_opportunity(**cand.base, status=S.REJECTED, reason=S.IN_FLIGHT,
-                                           detail="a pool on this route is already used by a better trade in flight")
+                self.store.add_opportunity(
+                    **cand.base,
+                    status=S.REJECTED,
+                    reason=S.IN_FLIGHT,
+                    detail="a pool on this route is already used by a better trade in flight",
+                )
                 continue
             if self._execute(cand, block, book):
                 busy |= pools
 
     def _gap_bps(self, cycle: Cycle) -> float:
-        r1 = self.adapters[cycle.buy.dex].marginal_rate(cycle.buy, cycle.borrow.address) / (1 - cycle.buy.fee_fraction)
-        r2 = self.adapters[cycle.sell.dex].marginal_rate(cycle.sell, cycle.mid.address) / (1 - cycle.sell.fee_fraction)
+        r1 = self.adapters[cycle.buy.dex].marginal_rate(cycle.buy, cycle.borrow.address) / (
+            1 - cycle.buy.fee_fraction
+        )
+        r2 = self.adapters[cycle.sell.dex].marginal_rate(cycle.sell, cycle.mid.address) / (
+            1 - cycle.sell.fee_fraction
+        )
         return (r1 * r2 - 1) * 10_000
 
     def _assess(self, cycle: Cycle, block: int, book: PriceBook) -> Candidate | None:
@@ -305,8 +348,12 @@ class Engine:
             "edge_bps": edge * 10_000,
         }
         if edge <= 0:
-            self._reject_quiet(base, S.NO_EDGE, round(gap_bps),
-                               f"price gap {gap_bps:.1f} bps does not cover pool fees + {self.premium_bps} bps flash premium")
+            self._reject_quiet(
+                base,
+                S.NO_EDGE,
+                round(gap_bps),
+                f"price gap {gap_bps:.1f} bps does not cover pool fees + {self.premium_bps} bps flash premium",
+            )
             return None
 
         # ---- liquidity floor
@@ -316,8 +363,12 @@ class Engine:
                 self._reject_quiet(base, S.NO_PRICE, None, f"no USD price for {cycle.borrow.symbol}")
                 return None
             if usd < s.min_pool_liquidity_usd:
-                self._reject_quiet(base, S.LIQUIDITY_TOO_LOW, (p.key, round(usd, -2)),
-                                   f"{p.label} holds ${usd:,.0f} of {cycle.borrow.symbol} < ${s.min_pool_liquidity_usd:,.0f}")
+                self._reject_quiet(
+                    base,
+                    S.LIQUIDITY_TOO_LOW,
+                    (p.key, round(usd, -2)),
+                    f"{p.label} holds ${usd:,.0f} of {cycle.borrow.symbol} < ${s.min_pool_liquidity_usd:,.0f}",
+                )
                 return None
         self._quiet.pop(cycle.id, None)
 
@@ -327,17 +378,27 @@ class Engine:
         trade = optimise_size(cycle, self.quoter, lo, hi, self.premium_bps, block=block)
         base.update(amount=trade.amount, gross_profit=trade.gross_profit, premium=trade.premium)
         if trade.gross_profit <= 0:
-            self.store.add_opportunity(**base, status=S.REJECTED, reason=S.BELOW_MIN_PROFIT,
-                                       detail="no size is profitable after price impact, pool fees and flash premium")
+            self.store.add_opportunity(
+                **base,
+                status=S.REJECTED,
+                reason=S.BELOW_MIN_PROFIT,
+                detail="no size is profitable after price impact, pool fees and flash premium",
+            )
             return None
 
         # ---- costs (pre-simulation estimate)
         min_extra = book.usd_to_token(s.min_profit_usd, cycle.borrow) or 0
-        gas_units = FLASH_OVERHEAD_GAS + self.adapters[cycle.buy.dex].step_gas + self.adapters[cycle.sell.dex].step_gas
+        gas_units = (
+            FLASH_OVERHEAD_GAS
+            + self.adapters[cycle.buy.dex].step_gas
+            + self.adapters[cycle.sell.dex].step_gas
+        )
         cost = self._gas_cost(gas_units, block, b"\x00" * 900)
         gas_tok = book.wei_to_token(cost.total_wei, cycle.borrow)
         if gas_tok is None:
-            self.store.add_opportunity(**base, status=S.REJECTED, reason=S.NO_PRICE, detail="cannot price gas in borrow token")
+            self.store.add_opportunity(
+                **base, status=S.REJECTED, reason=S.NO_PRICE, detail="cannot price gas in borrow token"
+            )
             return None
         if net_profit(trade.gross_profit, gas_tok) < min_extra:
             self._reject_cost(base, trade, gas_tok, min_extra, cycle, book, "estimate")
@@ -351,12 +412,21 @@ class Engine:
         cycle, trade, base = cand.cycle, cand.trade, cand.base
         gas_tok, min_extra = cand.gas_tok, cand.min_extra
         min_profit = gas_tok + min_extra
-        built = build_execute(self.executor_contract, cycle, self.adapters, trade, min_profit, s.step_slippage_bps)
+        built = build_execute(
+            self.executor_contract, cycle, self.adapters, trade, min_profit, s.step_slippage_bps
+        )
         sim = self._simulate(built.calldata, block)
         if not sim.ok:
-            self.store.add_opportunity(**base, gas_cost_token=gas_tok, predicted_net=trade.gross_profit - gas_tok,
-                                       predicted_net_usd=book.to_usd(trade.gross_profit - gas_tok, cycle.borrow),
-                                       min_profit=min_profit, status=S.REJECTED, reason=S.SIM_REVERTED, detail=sim.error)
+            self.store.add_opportunity(
+                **base,
+                gas_cost_token=gas_tok,
+                predicted_net=trade.gross_profit - gas_tok,
+                predicted_net_usd=book.to_usd(trade.gross_profit - gas_tok, cycle.borrow),
+                min_profit=min_profit,
+                status=S.REJECTED,
+                reason=S.SIM_REVERTED,
+                detail=sim.error,
+            )
             return False
 
         if sim.gas is not None:  # refine with the real gas estimate and the real L1 fee of these bytes
@@ -367,32 +437,54 @@ class Engine:
                 return False
             if gas_tok + min_extra > min_profit:
                 min_profit = gas_tok + min_extra
-                built = build_execute(self.executor_contract, cycle, self.adapters, trade, min_profit, s.step_slippage_bps)
+                built = build_execute(
+                    self.executor_contract, cycle, self.adapters, trade, min_profit, s.step_slippage_bps
+                )
 
         net = net_profit(trade.gross_profit, gas_tok)
-        base = {**base, "gas_cost_token": gas_tok, "predicted_net": net,
-                "predicted_net_usd": book.to_usd(net, cycle.borrow), "min_profit": min_profit,
-                "simulated_profit": sim.profit}
+        base = {
+            **base,
+            "gas_cost_token": gas_tok,
+            "predicted_net": net,
+            "predicted_net_usd": book.to_usd(net, cycle.borrow),
+            "min_profit": min_profit,
+            "simulated_profit": sim.profit,
+        }
         detail = None
         if sim.profit is not None and sim.profit != trade.gross_profit:
             detail = f"simulated profit {sim.profit} differs from quote {trade.gross_profit}"
 
         if self.ctx.sender is None or self.ctx.executor is None:
-            self.store.add_opportunity(**base, status=S.WOULD_EXECUTE, detail=detail or "paper mode: never signs")
+            self.store.add_opportunity(
+                **base, status=S.WOULD_EXECUTE, detail=detail or "paper mode: never signs"
+            )
             return False
 
         borrow_usd = book.to_usd(trade.amount, cycle.borrow)
         gas_limit = int((sim.gas or cand.gas_units) * s.gas_limit_multiplier)
-        sent = self.ctx.sender.send(self.ctx.executor, built.calldata, gas_limit, self.chain.base_fee(block),
-                                    borrow_usd=borrow_usd, cumulative_pnl_usd=self.store.cumulative_net_usd())
+        sent = self.ctx.sender.send(
+            self.ctx.executor,
+            built.calldata,
+            gas_limit,
+            self.chain.base_fee(block),
+            borrow_usd=borrow_usd,
+            cumulative_pnl_usd=self.store.cumulative_net_usd(),
+        )
         opp_id = self.store.add_opportunity(**base, status=S.PENDING, detail=detail, tx_hash=sent.tx_hash)
         self.store.add_execution(
-            opportunity_id=opp_id, tx_hash=sent.tx_hash, status="pending", borrow_token=cycle.borrow.address,
-            borrow_symbol=cycle.borrow.symbol, borrow_decimals=cycle.borrow.decimals, amount=trade.amount,
+            opportunity_id=opp_id,
+            tx_hash=sent.tx_hash,
+            status="pending",
+            borrow_token=cycle.borrow.address,
+            borrow_symbol=cycle.borrow.symbol,
+            borrow_decimals=cycle.borrow.decimals,
+            amount=trade.amount,
             predicted_profit=trade.gross_profit,
         )
         self.in_flight[sent.tx_hash] = {cycle.buy.key, cycle.sell.key}
-        log.info("SENT %s size=%s predicted=%s tx=%s", cycle.label, trade.amount, trade.gross_profit, sent.tx_hash)
+        log.info(
+            "SENT %s size=%s predicted=%s tx=%s", cycle.label, trade.amount, trade.gross_profit, sent.tx_hash
+        )
         return True
 
     def _reject_quiet(self, base: dict[str, Any], reason: str, key: object, detail: str) -> None:
@@ -407,20 +499,37 @@ class Engine:
         self._quiet[cid] = (reason, key)
         self.store.add_opportunity(**base, status=S.REJECTED, reason=reason, detail=detail)
 
-    def _reject_cost(self, base: dict[str, Any], trade: SizedTrade, gas_tok: int, min_extra: int,
-                     cycle: Cycle, book: PriceBook, stage: str) -> None:
+    def _reject_cost(
+        self,
+        base: dict[str, Any],
+        trade: SizedTrade,
+        gas_tok: int,
+        min_extra: int,
+        cycle: Cycle,
+        book: PriceBook,
+        stage: str,
+    ) -> None:
         net = trade.gross_profit - gas_tok
         self.store.add_opportunity(
-            **base, gas_cost_token=gas_tok, predicted_net=net, predicted_net_usd=book.to_usd(net, cycle.borrow),
-            min_profit=gas_tok + min_extra, status=S.REJECTED, reason=S.BELOW_MIN_PROFIT,
+            **base,
+            gas_cost_token=gas_tok,
+            predicted_net=net,
+            predicted_net_usd=book.to_usd(net, cycle.borrow),
+            min_profit=gas_tok + min_extra,
+            status=S.REJECTED,
+            reason=S.BELOW_MIN_PROFIT,
             detail=f"gross {trade.gross_profit} < gas {gas_tok} + min profit {min_extra} ({stage})",
         )
 
     def _simulate(self, calldata: bytes, block: int) -> SimResult:
         if self.ctx.sender is not None and self.ctx.executor is not None:
-            return simulate_execute(self.chain, self.ctx.executor, self.ctx.sender.address, calldata, "latest")
+            return simulate_execute(
+                self.chain, self.ctx.executor, self.ctx.sender.address, calldata, "latest"
+            )
         try:
-            return simulate_with_override(self.chain, self.registry.flash_lender, self.ctx.sim_owner, calldata, block)
+            return simulate_with_override(
+                self.chain, self.registry.flash_lender, self.ctx.sim_owner, calldata, block
+            )
         except Exception as exc:  # RPC without state-override support
             return SimResult(False, error=f"{S.SIM_UNAVAILABLE}: {exc}"[:200])
 
@@ -436,8 +545,9 @@ class Engine:
             self._fee_block, self._base_fee, self._l1_fees = block, self.chain.base_fee(block), {}
         l1 = self._l1_fees.get(calldata)
         if l1 is None:
-            l1 = self._l1_fees[calldata] = l1_fee_wei(self.chain, self.l1_oracle, calldata,
-                                                      self.settings.fallback_l1_fee_wei)
+            l1 = self._l1_fees[calldata] = l1_fee_wei(
+                self.chain, self.l1_oracle, calldata, self.settings.fallback_l1_fee_wei
+            )
         return GasCost(gas_units, self._base_fee + self.settings.priority_fee_wei, l1)
 
     # ================================================================ receipts
@@ -455,7 +565,9 @@ class Engine:
             if rcpt is None:
                 continue
             gas_used = int(rcpt["gasUsed"])
-            gas_wei = gas_used * int(rcpt.get("effectiveGasPrice", 0)) + int(rcpt.get("l1Fee", 0) or 0)
+            gas_wei = gas_used * int(rcpt.get("effectiveGasPrice", 0)) + int(
+                str(rcpt.get("l1Fee", 0) or 0), 0
+            )
             token = self.registry.tokens.require(ex["borrow_token"])
             gas_tok = book.wei_to_token(gas_wei, token) or 0
             if int(rcpt["status"]) == 1:
@@ -465,20 +577,37 @@ class Engine:
                         profit += int(ev["args"]["profit"])
                 net = profit - gas_tok
                 self.store.update_execution(
-                    ex["tx_hash"], status="success", block=int(rcpt["blockNumber"]), realized_profit=profit,
-                    gas_used=gas_used, gas_cost_wei=gas_wei, gas_cost_token=gas_tok, realized_net=net,
-                    realized_usd=book.to_usd(profit, token), realized_net_usd=book.to_usd(net, token),
+                    ex["tx_hash"],
+                    status="success",
+                    block=int(rcpt["blockNumber"]),
+                    realized_profit=profit,
+                    gas_used=gas_used,
+                    gas_cost_wei=gas_wei,
+                    gas_cost_token=gas_tok,
+                    realized_net=net,
+                    realized_usd=book.to_usd(profit, token),
+                    realized_net_usd=book.to_usd(net, token),
                 )
                 self.store.update_opportunity(ex["opportunity_id"], status=S.EXECUTED)
                 log.info("MINED %s profit=%s gas_token=%s", ex["tx_hash"], profit, gas_tok)
             else:
                 err = self._revert_reason(ex["tx_hash"], int(rcpt["blockNumber"]))
                 self.store.update_execution(
-                    ex["tx_hash"], status="reverted", block=int(rcpt["blockNumber"]), realized_profit=0,
-                    gas_used=gas_used, gas_cost_wei=gas_wei, gas_cost_token=gas_tok, realized_net=-gas_tok,
-                    realized_usd=0.0, realized_net_usd=book.to_usd(-gas_tok, token), error=err,
+                    ex["tx_hash"],
+                    status="reverted",
+                    block=int(rcpt["blockNumber"]),
+                    realized_profit=0,
+                    gas_used=gas_used,
+                    gas_cost_wei=gas_wei,
+                    gas_cost_token=gas_tok,
+                    realized_net=-gas_tok,
+                    realized_usd=0.0,
+                    realized_net_usd=book.to_usd(-gas_tok, token),
+                    error=err,
                 )
-                self.store.update_opportunity(ex["opportunity_id"], status=S.REVERTED, reason=S.STALE_STATE, detail=err)
+                self.store.update_opportunity(
+                    ex["opportunity_id"], status=S.REVERTED, reason=S.STALE_STATE, detail=err
+                )
                 log.info("REVERTED %s: %s", ex["tx_hash"], err)
             self.in_flight.pop(ex["tx_hash"], None)
 

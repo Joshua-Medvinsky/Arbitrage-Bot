@@ -12,7 +12,10 @@ from arbbot.config import DEFAULT_FORK_BLOCK, REPO_ROOT, load_settings
 
 
 def _setup_logging(verbose: bool) -> None:
-    logging.basicConfig(level=logging.DEBUG if verbose else logging.INFO, format="%(asctime)s %(name)s %(levelname)s %(message)s")
+    logging.basicConfig(
+        level=logging.DEBUG if verbose else logging.INFO,
+        format="%(asctime)s %(name)s %(levelname)s %(message)s",
+    )
     import warnings
 
     warnings.filterwarnings("ignore", category=UserWarning, module="eth_utils")
@@ -97,7 +100,9 @@ def cmd_scenario(a: argparse.Namespace) -> int:
     return 0
 
 
-def _engine_for(rpc: str | list[str], network: str, db: Path, mode: str, sender_key: str | None, executor: str | None):  # type: ignore[no-untyped-def]
+def _engine_for(
+    rpc: str | list[str], network: str, db: Path, mode: str, sender_key: str | None, executor: str | None
+):  # type: ignore[no-untyped-def]
     from arbbot.chain import Chain
     from arbbot.engine import Engine, EngineContext
     from arbbot.execution.sender import Sender
@@ -122,15 +127,19 @@ def cmd_paper(a: argparse.Namespace) -> int:
     engine.run(duration_s=a.duration, max_blocks=a.max_blocks)
     st = store.status()
     counts = store.count_opportunities()
-    print(f"\npaper run: {engine.blocks_processed} head updates covering {engine.blocks_covered} blocks "
-          f"in {time.time() - start:.0f}s, "
-          f"{engine.chain.provider.failovers} RPC failovers "
-          f"(chain {st.get('last_block')}), pools tracked {len(engine.pools)}")
+    print(
+        f"\npaper run: {engine.blocks_processed} head updates covering {engine.blocks_covered} blocks "
+        f"in {time.time() - start:.0f}s, "
+        f"{engine.chain.provider.failovers} RPC failovers "
+        f"(chain {st.get('last_block')}), pools tracked {len(engine.pools)}"
+    )
     print(f"opportunities by status: {counts or '{}'}")
     print(f"rejections by reason:    {store.rejection_reasons() or '{}'}")
     if not counts.get("would_execute"):
-        print("No opportunity survived fees, flash premium, gas and simulation during this window. That is the "
-              "expected outcome on a competitive, efficiently arbitraged chain; thresholds were NOT lowered.")
+        print(
+            "No opportunity survived fees, flash premium, gas and simulation during this window. That is the "
+            "expected outcome on a competitive, efficiently arbitraged chain; thresholds were NOT lowered."
+        )
     print(f"db: {db}")
     return 0
 
@@ -152,7 +161,9 @@ def cmd_run(a: argparse.Namespace) -> int:
         print("--rpc is required for `run`", file=sys.stderr)
         return 2
     mode = "live" if settings.mode == "live" else "fork"
-    engine, _ = _engine_for(rpc, a.network, Path(a.db), mode, settings.private_key.get_secret_value(), a.executor)
+    engine, _ = _engine_for(
+        rpc, a.network, Path(a.db), mode, settings.private_key.get_secret_value(), a.executor
+    )
     engine.run(duration_s=a.duration)
     return 0
 
@@ -224,8 +235,10 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--db")
     s.set_defaults(fn=cmd_scenario)
 
-    for name, fn, helptext in (("paper", cmd_paper, "follow live Base read-only (never signs)"),
-                               ("scan-once", cmd_scan_once, "evaluate one live Base block read-only")):
+    for name, fn, helptext in (
+        ("paper", cmd_paper, "follow live Base read-only (never signs)"),
+        ("scan-once", cmd_scan_once, "evaluate one live Base block read-only"),
+    ):
         s = sub.add_parser(name, help=helptext)
         s.add_argument("--rpc")
         s.add_argument("--duration", type=float, default=150.0)
@@ -251,8 +264,11 @@ def main(argv: list[str] | None = None) -> int:
     s.add_argument("--db", default=str(REPO_ROOT / "data" / "arbbot.sqlite"))
     s.add_argument("--host", default="127.0.0.1")
     s.add_argument("--port", type=int, default=8765)
-    s.add_argument("--static", default=str(REPO_ROOT / "frontend" / "dist"),
-                   help="built dashboard to serve at / (default: frontend/dist, if built)")
+    s.add_argument(
+        "--static",
+        default=str(REPO_ROOT / "frontend" / "dist"),
+        help="built dashboard to serve at / (default: frontend/dist, if built)",
+    )
     s.set_defaults(fn=cmd_api)
 
     a = p.parse_args(argv)

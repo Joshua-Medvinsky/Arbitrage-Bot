@@ -59,9 +59,26 @@ class Anvil:
 
     # ---------------------------------------------------------------- lifecycle
     def start(self) -> Anvil:
-        args = ["anvil", "--port", str(self.port), "--chain-id", str(LOCAL_CHAIN_ID), "--accounts", str(len(DEV_KEYS))]
+        args = [
+            "anvil",
+            "--port",
+            str(self.port),
+            "--chain-id",
+            str(LOCAL_CHAIN_ID),
+            "--accounts",
+            str(len(DEV_KEYS)),
+        ]
         if self.fork_url:
-            args += ["--fork-url", self.fork_url, "--retries", "8", "--fork-retry-backoff", "1000", "--timeout", "60000"]
+            args += [
+                "--fork-url",
+                self.fork_url,
+                "--retries",
+                "8",
+                "--fork-retry-backoff",
+                "1000",
+                "--timeout",
+                "60000",
+            ]
             if self.fork_block is not None:
                 args += ["--fork-block-number", str(self.fork_block)]
         if self.base_fee_wei is not None:
@@ -72,7 +89,9 @@ class Anvil:
         deadline = time.time() + self.startup_timeout_s
         while time.time() < deadline:
             if self.proc.poll() is not None:
-                raise RuntimeError(f"anvil exited early ({self.proc.returncode}); log: {self.log_path.read_text()[-2000:]}")
+                raise RuntimeError(
+                    f"anvil exited early ({self.proc.returncode}); log: {self.log_path.read_text()[-2000:]}"
+                )
             try:
                 if self.w3.eth.chain_id == LOCAL_CHAIN_ID:
                     return self
@@ -93,7 +112,9 @@ class Anvil:
     def __enter__(self) -> Anvil:
         return self.start()
 
-    def __exit__(self, et: type[BaseException] | None, ev: BaseException | None, tb: TracebackType | None) -> None:
+    def __exit__(
+        self, et: type[BaseException] | None, ev: BaseException | None, tb: TracebackType | None
+    ) -> None:
         self.stop()
 
     # ---------------------------------------------------------------- cheats

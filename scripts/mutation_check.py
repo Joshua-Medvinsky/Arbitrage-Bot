@@ -46,7 +46,15 @@ MUTATIONS = [
         "bot/arbbot/strategy/costs.py",
         "    return gross_profit - gas_cost_in_token",
         "    return gross_profit + gas_cost_in_token",
-        ((*PY, "tests/unit/test_strategy.py", "tests/e2e/test_scenarios.py", "-k", "net_profit or gap_below_costs"),),
+        (
+            (
+                *PY,
+                "tests/unit/test_strategy.py",
+                "tests/e2e/test_scenarios.py",
+                "-k",
+                "net_profit or gap_below_costs",
+            ),
+        ),
     ),
     Mutation(
         "cost_drop_l1_fee",
@@ -89,7 +97,15 @@ MUTATIONS = [
         "bot/arbbot/tokens.py",
         "        return self.resolve(address)",
         "        return self.resolve(address) or next((t for t in self if t.symbol == onchain_symbol), None)",
-        ((*PY, "tests/unit/test_safety.py", "tests/e2e/test_scenarios.py", "-k", "identify or spoofed_symbol"),),
+        (
+            (
+                *PY,
+                "tests/unit/test_safety.py",
+                "tests/e2e/test_scenarios.py",
+                "-k",
+                "identify or spoofed_symbol",
+            ),
+        ),
     ),
     Mutation(
         "sender_chain_guard",
@@ -97,7 +113,15 @@ MUTATIONS = [
         "bot/arbbot/execution/sender.py",
         "    if rpc_chain_id != LOCAL_CHAIN_ID:",
         "    if False:",
-        ((*PY, "tests/unit/test_safety.py", "tests/integration/test_local_chain.py", "-k", "guard or sender"),),
+        (
+            (
+                *PY,
+                "tests/unit/test_safety.py",
+                "tests/integration/test_local_chain.py",
+                "-k",
+                "guard or sender",
+            ),
+        ),
     ),
     Mutation(
         "premium_rounding",
@@ -194,7 +218,9 @@ def main() -> int:
     for f, p in files.items():
         assert sha(p) == hashes[f], f"{f} was not restored"
     survived = [m for m, k, _ in results if not k]
-    print(f"\n{len(results) - len(survived)}/{len(results)} mutations killed; all sources restored byte-for-byte")
+    print(
+        f"\n{len(results) - len(survived)}/{len(results)} mutations killed; all sources restored byte-for-byte"
+    )
     return 1 if survived else 0
 
 

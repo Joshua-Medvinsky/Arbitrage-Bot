@@ -11,6 +11,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 import requests
+from eth_typing import ChecksumAddress
 from eth_utils.abi import get_abi_output_types
 from web3 import Web3
 from web3.contract import Contract
@@ -20,7 +21,7 @@ from web3.types import BlockIdentifier, RPCEndpoint, RPCResponse
 from arbbot import abis
 
 
-def checksum(addr: str) -> str:
+def checksum(addr: str) -> ChecksumAddress:
     return Web3.to_checksum_address(addr)
 
 
@@ -37,7 +38,13 @@ def is_loopback_url(url: str) -> bool:
 log = logging.getLogger(__name__)
 
 _FAILOVER_CODES = {-32005, -32016, -32090, -32001, 429}
-_FAILOVER_PHRASES = ("rate limit", "too many requests", "block not found", "header not found", "unknown block")
+_FAILOVER_PHRASES = (
+    "rate limit",
+    "too many requests",
+    "block not found",
+    "header not found",
+    "unknown block",
+)
 
 
 def _endpoint_specific_error(resp: RPCResponse) -> bool:
@@ -61,8 +68,9 @@ class FailoverHTTPProvider(HTTPProvider):
     the preferred endpoint is used again as soon as its cooldown ends. Reverts are returned unchanged.
     """
 
-    def __init__(self, urls: Sequence[str], timeout: float = 30.0, max_rounds: int = 3,
-                 cooldown_s: float = 3.0) -> None:
+    def __init__(
+        self, urls: Sequence[str], timeout: float = 30.0, max_rounds: int = 3, cooldown_s: float = 3.0
+    ) -> None:
         if not urls:
             raise ValueError("at least one RPC URL is required")
         super().__init__(urls[0], request_kwargs={"timeout": timeout}, exception_retry_configuration=None)
@@ -75,7 +83,9 @@ class FailoverHTTPProvider(HTTPProvider):
     def _order(self) -> list[int]:
         now = time.monotonic()
         ready = [i for i in range(len(self.urls)) if self._cool_until[i] <= now]
-        cooling = sorted((i for i in range(len(self.urls)) if self._cool_until[i] > now), key=self._cool_until.__getitem__)
+        cooling = sorted(
+            (i for i in range(len(self.urls)) if self._cool_until[i] > now), key=self._cool_until.__getitem__
+        )
         return ready + cooling
 
     def make_request(self, method: RPCEndpoint, params: Any) -> RPCResponse:
@@ -149,14 +159,20 @@ class Chain:
         return len(self.w3.eth.get_code(checksum(address), block_identifier=block)) > 0
 
     # ------------------------------------------------------------------ calls
-    def call(self, address: str, abi: abis.ABI, fn_name: str, *args: Any, block: BlockIdentifier = "latest") -> Any:
+    def call(
+        self, address: str, abi: abis.ABI, fn_name: str, *args: Any, block: BlockIdentifier = "latest"
+    ) -> Any:
         return getattr(self.contract(address, abi).functions, fn_name)(*args).call(block_identifier=block)
 
-    def make_call(self, address: str, abi: abis.ABI, fn_name: str, *args: Any, allow_failure: bool = True) -> Call:
+    def make_call(
+        self, address: str, abi: abis.ABI, fn_name: str, *args: Any, allow_failure: bool = True
+    ) -> Call:
         c = self.contract(address, abi)
         data = c.encode_abi(fn_name, args=list(args))
         fn_abi = c.get_function_by_name(fn_name).abi
-        return Call(checksum(address), bytes.fromhex(data[2:]), tuple(get_abi_output_types(fn_abi)), allow_failure)
+        return Call(
+            checksum(address), bytes.fromhex(data[2:]), tuple(get_abi_output_types(fn_abi)), allow_failure
+        )
 
     def multicall(
         self, calls: Sequence[Call], block: BlockIdentifier = "latest", chunk: int = 150

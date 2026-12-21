@@ -19,7 +19,9 @@ def _p(typ: str, name: str = "", components: list[dict[str, Any]] | None = None)
     return out
 
 
-def fn(name: str, inputs: list[dict[str, Any]], outputs: list[dict[str, Any]], mut: str = "view") -> dict[str, Any]:
+def fn(
+    name: str, inputs: list[dict[str, Any]], outputs: list[dict[str, Any]], mut: str = "view"
+) -> dict[str, Any]:
     return {"type": "function", "name": name, "inputs": inputs, "outputs": outputs, "stateMutability": mut}
 
 
@@ -49,7 +51,13 @@ TEST_TOKEN: ABI = [*ERC20, fn("mint", [_p("address", "to"), _p("uint256", "a")],
 MULTICALL3: ABI = [
     fn(
         "aggregate3",
-        [_p("tuple[]", "calls", [_p("address", "target"), _p("bool", "allowFailure"), _p("bytes", "callData")])],
+        [
+            _p(
+                "tuple[]",
+                "calls",
+                [_p("address", "target"), _p("bool", "allowFailure"), _p("bytes", "callData")],
+            )
+        ],
         [_p("tuple[]", "returnData", [_p("bool", "success"), _p("bytes", "returnData")])],
         "payable",
     ),
@@ -60,7 +68,15 @@ UNI_V2_FACTORY: ABI = [
     fn("getPair", [_p("address", "a"), _p("address", "b")], [_p("address")]),
     fn("allPairsLength", [], [_p("uint256")]),
     fn("createPair", [_p("address", "a"), _p("address", "b")], [_p("address")], "nonpayable"),
-    ev("PairCreated", [("address", "token0", True), ("address", "token1", True), ("address", "pair", False), ("uint256", "n", False)]),
+    ev(
+        "PairCreated",
+        [
+            ("address", "token0", True),
+            ("address", "token1", True),
+            ("address", "pair", False),
+            ("uint256", "n", False),
+        ],
+    ),
 ]
 
 UNI_V2_PAIR: ABI = [
@@ -78,15 +94,27 @@ UNI_V2_ROUTER: ABI = [
     fn(
         "addLiquidity",
         [
-            _p("address", "tokenA"), _p("address", "tokenB"), _p("uint256", "aDesired"), _p("uint256", "bDesired"),
-            _p("uint256", "aMin"), _p("uint256", "bMin"), _p("address", "to"), _p("uint256", "deadline"),
+            _p("address", "tokenA"),
+            _p("address", "tokenB"),
+            _p("uint256", "aDesired"),
+            _p("uint256", "bDesired"),
+            _p("uint256", "aMin"),
+            _p("uint256", "bMin"),
+            _p("address", "to"),
+            _p("uint256", "deadline"),
         ],
         [_p("uint256"), _p("uint256"), _p("uint256")],
         "nonpayable",
     ),
     fn(
         "swapExactTokensForTokens",
-        [_p("uint256", "amountIn"), _p("uint256", "amountOutMin"), _p("address[]", "path"), _p("address", "to"), _p("uint256", "deadline")],
+        [
+            _p("uint256", "amountIn"),
+            _p("uint256", "amountOutMin"),
+            _p("address[]", "path"),
+            _p("address", "to"),
+            _p("uint256", "deadline"),
+        ],
         [_p("uint256[]")],
         "nonpayable",
     ),
@@ -94,9 +122,23 @@ UNI_V2_ROUTER: ABI = [
 
 UNI_V3_FACTORY: ABI = [
     fn("getPool", [_p("address", "a"), _p("address", "b"), _p("uint24", "fee")], [_p("address")]),
-    fn("createPool", [_p("address", "a"), _p("address", "b"), _p("uint24", "fee")], [_p("address")], "nonpayable"),
+    fn(
+        "createPool",
+        [_p("address", "a"), _p("address", "b"), _p("uint24", "fee")],
+        [_p("address")],
+        "nonpayable",
+    ),
     fn("feeAmountTickSpacing", [_p("uint24", "fee")], [_p("int24")]),
-    ev("PoolCreated", [("address", "token0", True), ("address", "token1", True), ("uint24", "fee", True), ("int24", "tickSpacing", False), ("address", "pool", False)]),
+    ev(
+        "PoolCreated",
+        [
+            ("address", "token0", True),
+            ("address", "token1", True),
+            ("uint24", "fee", True),
+            ("int24", "tickSpacing", False),
+            ("address", "pool", False),
+        ],
+    ),
 ]
 
 UNI_V3_POOL: ABI = [
@@ -104,9 +146,13 @@ UNI_V3_POOL: ABI = [
         "slot0",
         [],
         [
-            _p("uint160", "sqrtPriceX96"), _p("int24", "tick"), _p("uint16", "observationIndex"),
-            _p("uint16", "observationCardinality"), _p("uint16", "observationCardinalityNext"),
-            _p("uint8", "feeProtocol"), _p("bool", "unlocked"),
+            _p("uint160", "sqrtPriceX96"),
+            _p("int24", "tick"),
+            _p("uint16", "observationIndex"),
+            _p("uint16", "observationCardinality"),
+            _p("uint16", "observationCardinalityNext"),
+            _p("uint8", "feeProtocol"),
+            _p("bool", "unlocked"),
         ],
     ),
     fn("liquidity", [], [_p("uint128")]),
@@ -114,17 +160,42 @@ UNI_V3_POOL: ABI = [
     fn("token1", [], [_p("address")]),
     fn("fee", [], [_p("uint24")]),
     fn("factory", [], [_p("address")]),
-    ev("Swap", [("address", "sender", True), ("address", "recipient", True), ("int256", "amount0", False), ("int256", "amount1", False), ("uint160", "sqrtPriceX96", False), ("uint128", "liquidity", False), ("int24", "tick", False)]),
+    ev(
+        "Swap",
+        [
+            ("address", "sender", True),
+            ("address", "recipient", True),
+            ("int256", "amount0", False),
+            ("int256", "amount1", False),
+            ("uint160", "sqrtPriceX96", False),
+            ("uint128", "liquidity", False),
+            ("int24", "tick", False),
+        ],
+    ),
 ]
 
 UNI_V3_QUOTER_V2: ABI = [
     fn(
         "quoteExactInputSingle",
-        [_p("tuple", "params", [
-            _p("address", "tokenIn"), _p("address", "tokenOut"), _p("uint256", "amountIn"),
-            _p("uint24", "fee"), _p("uint160", "sqrtPriceLimitX96"),
-        ])],
-        [_p("uint256", "amountOut"), _p("uint160", "sqrtPriceX96After"), _p("uint32", "ticksCrossed"), _p("uint256", "gasEstimate")],
+        [
+            _p(
+                "tuple",
+                "params",
+                [
+                    _p("address", "tokenIn"),
+                    _p("address", "tokenOut"),
+                    _p("uint256", "amountIn"),
+                    _p("uint24", "fee"),
+                    _p("uint160", "sqrtPriceLimitX96"),
+                ],
+            )
+        ],
+        [
+            _p("uint256", "amountOut"),
+            _p("uint160", "sqrtPriceX96After"),
+            _p("uint32", "ticksCrossed"),
+            _p("uint256", "gasEstimate"),
+        ],
         "nonpayable",
     ),
     fn("factory", [], [_p("address")]),
@@ -136,10 +207,21 @@ SWAP_ROUTER_02: ABI = [
     fn("WETH9", [], [_p("address")]),
     fn(
         "exactInputSingle",
-        [_p("tuple", "params", [
-            _p("address", "tokenIn"), _p("address", "tokenOut"), _p("uint24", "fee"), _p("address", "recipient"),
-            _p("uint256", "amountIn"), _p("uint256", "amountOutMinimum"), _p("uint160", "sqrtPriceLimitX96"),
-        ])],
+        [
+            _p(
+                "tuple",
+                "params",
+                [
+                    _p("address", "tokenIn"),
+                    _p("address", "tokenOut"),
+                    _p("uint24", "fee"),
+                    _p("address", "recipient"),
+                    _p("uint256", "amountIn"),
+                    _p("uint256", "amountOutMinimum"),
+                    _p("uint160", "sqrtPriceLimitX96"),
+                ],
+            )
+        ],
         [_p("uint256", "amountOut")],
         "payable",
     ),
@@ -148,18 +230,42 @@ SWAP_ROUTER_02: ABI = [
 UNI_V3_NPM: ABI = [
     fn(
         "createAndInitializePoolIfNecessary",
-        [_p("address", "token0"), _p("address", "token1"), _p("uint24", "fee"), _p("uint160", "sqrtPriceX96")],
+        [
+            _p("address", "token0"),
+            _p("address", "token1"),
+            _p("uint24", "fee"),
+            _p("uint160", "sqrtPriceX96"),
+        ],
         [_p("address", "pool")],
         "payable",
     ),
     fn(
         "mint",
-        [_p("tuple", "params", [
-            _p("address", "token0"), _p("address", "token1"), _p("uint24", "fee"), _p("int24", "tickLower"),
-            _p("int24", "tickUpper"), _p("uint256", "amount0Desired"), _p("uint256", "amount1Desired"),
-            _p("uint256", "amount0Min"), _p("uint256", "amount1Min"), _p("address", "recipient"), _p("uint256", "deadline"),
-        ])],
-        [_p("uint256", "tokenId"), _p("uint128", "liquidity"), _p("uint256", "amount0"), _p("uint256", "amount1")],
+        [
+            _p(
+                "tuple",
+                "params",
+                [
+                    _p("address", "token0"),
+                    _p("address", "token1"),
+                    _p("uint24", "fee"),
+                    _p("int24", "tickLower"),
+                    _p("int24", "tickUpper"),
+                    _p("uint256", "amount0Desired"),
+                    _p("uint256", "amount1Desired"),
+                    _p("uint256", "amount0Min"),
+                    _p("uint256", "amount1Min"),
+                    _p("address", "recipient"),
+                    _p("uint256", "deadline"),
+                ],
+            )
+        ],
+        [
+            _p("uint256", "tokenId"),
+            _p("uint128", "liquidity"),
+            _p("uint256", "amount0"),
+            _p("uint256", "amount1"),
+        ],
         "payable",
     ),
 ]
@@ -168,7 +274,16 @@ AERO_FACTORY: ABI = [
     fn("getPool", [_p("address", "a"), _p("address", "b"), _p("bool", "stable")], [_p("address")]),
     fn("getFee", [_p("address", "pool"), _p("bool", "stable")], [_p("uint256")]),
     fn("isPool", [_p("address", "pool")], [_p("bool")]),
-    ev("PoolCreated", [("address", "token0", True), ("address", "token1", True), ("bool", "stable", True), ("address", "pool", False), ("uint256", "n", False)]),
+    ev(
+        "PoolCreated",
+        [
+            ("address", "token0", True),
+            ("address", "token1", True),
+            ("bool", "stable", True),
+            ("address", "pool", False),
+            ("uint256", "n", False),
+        ],
+    ),
 ]
 
 AERO_POOL: ABI = [
@@ -187,9 +302,15 @@ AERO_ROUTER: ABI = [
     fn(
         "swapExactTokensForTokens",
         [
-            _p("uint256", "amountIn"), _p("uint256", "amountOutMin"),
-            _p("tuple[]", "routes", [_p("address", "from"), _p("address", "to"), _p("bool", "stable"), _p("address", "factory")]),
-            _p("address", "to"), _p("uint256", "deadline"),
+            _p("uint256", "amountIn"),
+            _p("uint256", "amountOutMin"),
+            _p(
+                "tuple[]",
+                "routes",
+                [_p("address", "from"), _p("address", "to"), _p("bool", "stable"), _p("address", "factory")],
+            ),
+            _p("address", "to"),
+            _p("uint256", "deadline"),
         ],
         [_p("uint256[]")],
         "nonpayable",

@@ -46,9 +46,20 @@ def test_base_registry_is_well_formed() -> None:
 def test_store_round_trips_big_integers_and_status(tmp_path) -> None:  # type: ignore[no-untyped-def]
     st = Store(tmp_path / "s.sqlite")
     big = 2**200 + 12345
-    oid = st.add_opportunity(block=1, cycle_id="c", pair="WETH/USDC", route="r", pools=["0xa", "0xb"],
-                             borrow_token="0xt", borrow_symbol="USDC", borrow_decimals=6, amount=big,
-                             gross_profit=-5, status=S.REJECTED, reason=S.NO_EDGE)
+    oid = st.add_opportunity(
+        block=1,
+        cycle_id="c",
+        pair="WETH/USDC",
+        route="r",
+        pools=["0xa", "0xb"],
+        borrow_token="0xt",
+        borrow_symbol="USDC",
+        borrow_decimals=6,
+        amount=big,
+        gross_profit=-5,
+        status=S.REJECTED,
+        reason=S.NO_EDGE,
+    )
     row = st.opportunities()[0]
     assert row["id"] == oid and int(row["amount"]) == big and int(row["gross_profit"]) == -5
     assert json.loads(row["pools"]) == ["0xa", "0xb"]
@@ -60,13 +71,38 @@ def test_store_round_trips_big_integers_and_status(tmp_path) -> None:  # type: i
 
 def test_store_execution_lifecycle_and_pnl(tmp_path) -> None:  # type: ignore[no-untyped-def]
     st = Store(tmp_path / "s.sqlite")
-    oid = st.add_opportunity(block=1, cycle_id="c", pair="WETH/USDC", route="r", pools=[], borrow_token="0xt",
-                             borrow_symbol="USDC", borrow_decimals=6, status=S.PENDING, tx_hash="0x01")
-    st.add_execution(opportunity_id=oid, tx_hash="0x01", status="pending", borrow_token="0xt", borrow_symbol="USDC",
-                     borrow_decimals=6, amount=10**9, predicted_profit=5 * 10**6)
+    oid = st.add_opportunity(
+        block=1,
+        cycle_id="c",
+        pair="WETH/USDC",
+        route="r",
+        pools=[],
+        borrow_token="0xt",
+        borrow_symbol="USDC",
+        borrow_decimals=6,
+        status=S.PENDING,
+        tx_hash="0x01",
+    )
+    st.add_execution(
+        opportunity_id=oid,
+        tx_hash="0x01",
+        status="pending",
+        borrow_token="0xt",
+        borrow_symbol="USDC",
+        borrow_decimals=6,
+        amount=10**9,
+        predicted_profit=5 * 10**6,
+    )
     assert len(st.pending_executions()) == 1
-    st.update_execution("0x01", status="success", realized_profit=5 * 10**6, gas_cost_token=10**6,
-                        realized_net=4 * 10**6, realized_net_usd=4.0, block=2)
+    st.update_execution(
+        "0x01",
+        status="success",
+        realized_profit=5 * 10**6,
+        gas_cost_token=10**6,
+        realized_net=4 * 10**6,
+        realized_net_usd=4.0,
+        block=2,
+    )
     assert st.pending_executions() == []
     assert st.realized_by_token() == {"0xt": 5 * 10**6}  # keyed by token address, never symbol
     assert st.cumulative_net_usd() == 4.0
@@ -80,13 +116,21 @@ def test_decode_revert_custom_errors_strings_and_panics() -> None:
     assert decode_revert(sel + codec.encode(["uint256", "uint256"], [5, 9])) == "InsufficientProfit(5, 9)"
     sel = Web3.keccak(text="UnauthorizedInitiator(address)")[:4]
     who = "0x" + "12" * 20
-    assert decode_revert("0x" + (sel + codec.encode(["address"], [who])).hex()).startswith("UnauthorizedInitiator(0x1212")
-    err = bytes.fromhex("08c379a0") + codec.encode(["string"], ["UniswapV2Router: INSUFFICIENT_OUTPUT_AMOUNT"])
+    assert decode_revert("0x" + (sel + codec.encode(["address"], [who])).hex()).startswith(
+        "UnauthorizedInitiator(0x1212"
+    )
+    err = bytes.fromhex("08c379a0") + codec.encode(
+        ["string"], ["UniswapV2Router: INSUFFICIENT_OUTPUT_AMOUNT"]
+    )
     assert decode_revert(err) == "Error('UniswapV2Router: INSUFFICIENT_OUTPUT_AMOUNT')"
     assert decode_revert(bytes.fromhex("4e487b71") + codec.encode(["uint256"], [0x11])) == "Panic(17)"
     assert decode_revert(b"") == "revert(empty)"
     assert {e["name"] for e in executor_abi() if e.get("type") == "error"} >= {
-        "UnauthorizedLender", "UnauthorizedInitiator", "InsufficientProfit", "StepOutputTooLow"}
+        "UnauthorizedLender",
+        "UnauthorizedInitiator",
+        "InsufficientProfit",
+        "StepOutputTooLow",
+    }
 
 
 def test_apply_slippage_rounds_down_and_bounds() -> None:

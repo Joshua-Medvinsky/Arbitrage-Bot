@@ -26,7 +26,9 @@ def error_selectors(abi: ABI) -> dict[bytes, tuple[str, list[str]]]:
     for item in abi:
         if item.get("type") == "error":
             types = [i["type"] for i in item.get("inputs", [])]
-            sel = function_abi_to_4byte_selector({"type": "function", "name": item["name"], "inputs": item.get("inputs", [])})
+            sel = function_abi_to_4byte_selector(
+                {"type": "function", "name": item["name"], "inputs": item.get("inputs", [])}
+            )
             out[bytes(sel)] = (item["name"], types)
     return out
 
@@ -74,7 +76,9 @@ def _revert_reason(exc: Exception) -> str:
     return msg[:200]
 
 
-def simulate_execute(chain: Chain, executor: str, sender: str, calldata: bytes, block: int | str = "latest") -> SimResult:
+def simulate_execute(
+    chain: Chain, executor: str, sender: str, calldata: bytes, block: int | str = "latest"
+) -> SimResult:
     tx: dict[str, Any] = {"from": checksum(sender), "to": checksum(executor), "data": "0x" + calldata.hex()}
     try:
         ret = chain.w3.eth.call(tx, block_identifier=block)  # type: ignore[arg-type]

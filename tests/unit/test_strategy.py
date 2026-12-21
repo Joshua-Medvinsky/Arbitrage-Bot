@@ -24,14 +24,26 @@ PREMIUM = 5
 def v2_pool(name: str, addr_byte: str, t0: Token, t1: Token, r0: int, r1: int, fee: int = 30) -> Pool:
     a, b = (t0, t1) if t0.key < t1.key else (t1, t0)
     ra, rb = (r0, r1) if t0.key < t1.key else (r1, r0)
-    return Pool(name, "uniswap_v2", "0x" + addr_byte * 20, a.address, b.address, fee, reserve0=ra, reserve1=rb,
-                decimals0=a.decimals, decimals1=b.decimals)
+    return Pool(
+        name,
+        "uniswap_v2",
+        "0x" + addr_byte * 20,
+        a.address,
+        b.address,
+        fee,
+        reserve0=ra,
+        reserve1=rb,
+        decimals0=a.decimals,
+        decimals1=b.decimals,
+    )
 
 
 def adapters() -> dict[str, UniswapV2Adapter]:
     out = {}
     for n in ("DexA", "DexB", "DexC"):
-        out[n] = UniswapV2Adapter(DexConfig(n, "uniswap_v2", "0x" + "f" * 40, "0x" + "e" * 40, fee_bps=30), None)  # type: ignore[arg-type]
+        out[n] = UniswapV2Adapter(
+            DexConfig(n, "uniswap_v2", "0x" + "f" * 40, "0x" + "e" * 40, fee_bps=30), None
+        )  # type: ignore[arg-type]
     return out
 
 
@@ -54,7 +66,9 @@ def brute_force_best(cycle: Cycle, lo: int, hi: int, n: int = 20_000) -> int:
 
 
 def _reserves(pool: Pool, token_in: Token) -> tuple[int, int]:
-    return (pool.reserve0, pool.reserve1) if pool.is_token0(token_in.address) else (pool.reserve1, pool.reserve0)
+    return (
+        (pool.reserve0, pool.reserve1) if pool.is_token0(token_in.address) else (pool.reserve1, pool.reserve0)
+    )
 
 
 # ------------------------------------------------------------------ cycles

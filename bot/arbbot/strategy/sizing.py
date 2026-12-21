@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+from web3.types import BlockIdentifier
+
 from arbbot.chain import Chain
 from arbbot.dexes import DexAdapter, Pool
 from arbbot.strategy.cycles import Cycle
@@ -27,7 +29,9 @@ class Quoter:
         self.adapters = adapters
         self.onchain_calls = 0
 
-    def quote_many(self, requests: Sequence[tuple[Pool, str, int]], block: int | str = "latest") -> list[int]:
+    def quote_many(
+        self, requests: Sequence[tuple[Pool, str, int]], block: BlockIdentifier = "latest"
+    ) -> list[int]:
         out: list[int] = [0] * len(requests)
         pending: list[int] = []
         for i, (pool, token_in, amount) in enumerate(requests):
@@ -83,7 +87,7 @@ def optimise_size(
     premium_bps: int,
     rounds: int = 8,
     points: int = 12,
-    block: int | str = "latest",
+    block: BlockIdentifier = "latest",
     rel_tolerance: float = 1e-6,
 ) -> SizedTrade:
     """Find the borrow size with the highest gross profit (profit is concave in size).
@@ -97,7 +101,10 @@ def optimise_size(
     for _ in range(rounds):
         leg1 = quoter.quote_many([(cycle.buy, cycle.borrow.address, x) for x in grid], block)
         leg2 = quoter.quote_many([(cycle.sell, cycle.mid.address, y) for y in leg1], block)
-        trades = [SizedTrade(x, m, f, flash_premium(x, premium_bps)) for x, m, f in zip(grid, leg1, leg2, strict=True)]
+        trades = [
+            SizedTrade(x, m, f, flash_premium(x, premium_bps))
+            for x, m, f in zip(grid, leg1, leg2, strict=True)
+        ]
         idx = max(range(len(trades)), key=lambda i: trades[i].gross_profit)
         if best is None or trades[idx].gross_profit > best.gross_profit:
             best = trades[idx]

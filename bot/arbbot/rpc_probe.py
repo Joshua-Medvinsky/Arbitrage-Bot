@@ -26,14 +26,18 @@ class ProbeResult:
 
     def line(self) -> str:
         status = "OK  " if self.ok else "FAIL"
-        return (f"{status} {self.url:44} latency={self.latency_ms}ms head={self.head} "
-                f"archive@pin={'yes' if self.archive_ok else 'no'} burst={self.burst_ok}/10"
-                + (f" error={self.error}" if self.error else ""))
+        return (
+            f"{status} {self.url:44} latency={self.latency_ms}ms head={self.head} "
+            f"archive@pin={'yes' if self.archive_ok else 'no'} burst={self.burst_ok}/10"
+            + (f" error={self.error}" if self.error else "")
+        )
 
 
 def _rpc(url: str, method: str, params: list[Any], timeout: float = 10.0) -> Any:
     body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}).encode()
-    req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json", "User-Agent": "arbbot-rpc-probe/2.0"})
+    req = urllib.request.Request(
+        url, data=body, headers={"Content-Type": "application/json", "User-Agent": "arbbot-rpc-probe/2.0"}
+    )
     with urllib.request.urlopen(req, timeout=timeout) as r:
         resp = json.loads(r.read())
     if "error" in resp:
@@ -71,7 +75,9 @@ def probe_one(url: str, fork_block: int) -> ProbeResult:
     return res
 
 
-def probe(urls: list[str], fork_block: int, stop_at_first: bool = True) -> tuple[str | None, list[ProbeResult]]:
+def probe(
+    urls: list[str], fork_block: int, stop_at_first: bool = True
+) -> tuple[str | None, list[ProbeResult]]:
     results: list[ProbeResult] = []
     for u in urls:
         r = probe_one(u, fork_block)

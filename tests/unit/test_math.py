@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import random
 
 import pytest
@@ -41,9 +42,9 @@ def test_v2_known_vector() -> None:
 def test_v2_output_is_monotonic_and_concave() -> None:
     r_in, r_out = 1_000 * 10**18, 3_000_000 * 10**6
     outs = [v2_amount_out(x * 10**17, r_in, r_out, 30) for x in range(1, 200)]
-    assert all(b > a for a, b in zip(outs, outs[1:], strict=False))
-    deltas = [b - a for a, b in zip(outs, outs[1:], strict=False)]
-    assert all(d2 <= d1 + 1 for d1, d2 in zip(deltas, deltas[1:], strict=False))  # +1: integer rounding
+    assert all(b > a for a, b in itertools.pairwise(outs))
+    deltas = [b - a for a, b in itertools.pairwise(outs)]
+    assert all(d2 <= d1 + 1 for d1, d2 in itertools.pairwise(deltas))  # +1: integer rounding
 
 
 def test_aerodrome_volatile_fee_is_taken_from_input_then_xyk() -> None:
@@ -76,8 +77,16 @@ def test_v3_virtual_reserves_reproduce_the_pool_price() -> None:
     # sqrtPriceX96 for price 3000 (token1 per token0, raw units) and some liquidity
     price = 3000
     sqrt_p = int((price**0.5) * 2**96)
-    p = Pool("UniswapV3", "uniswap_v3", "0x" + "11" * 20, "0x" + "aa" * 20, "0x" + "bb" * 20, 500,
-             sqrt_price_x96=sqrt_p, liquidity=10**20)
+    p = Pool(
+        "UniswapV3",
+        "uniswap_v3",
+        "0x" + "11" * 20,
+        "0x" + "aa" * 20,
+        "0x" + "bb" * 20,
+        500,
+        sqrt_price_x96=sqrt_p,
+        liquidity=10**20,
+    )
     r0, r1 = p.virtual_reserves()
     assert r1 / r0 == pytest.approx(price, rel=1e-12)
     assert p.fee_fraction == pytest.approx(0.0005)

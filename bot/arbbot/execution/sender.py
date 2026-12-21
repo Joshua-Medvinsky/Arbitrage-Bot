@@ -17,6 +17,7 @@ from typing import Any
 
 from eth_account import Account
 from eth_account.signers.local import LocalAccount
+from eth_typing import ChecksumAddress
 
 from arbbot.chain import Chain, checksum, is_loopback_url
 from arbbot.config import BASE_CHAIN_ID, LIVE_OPT_IN_PHRASE, LOCAL_CHAIN_ID, Settings
@@ -45,7 +46,9 @@ def allowed_signing_chain_id(settings: Settings, rpc_chain_id: int, rpc_url: str
         )
     urls = [rpc_url] if isinstance(rpc_url, str) else list(rpc_url)
     if not urls or not all(is_loopback_url(u) for u in urls):
-        raise SendGuardError(f"refusing to sign: chain {LOCAL_CHAIN_ID} must be served from a loopback RPC, got {urls}")
+        raise SendGuardError(
+            f"refusing to sign: chain {LOCAL_CHAIN_ID} must be served from a loopback RPC, got {urls}"
+        )
     return LOCAL_CHAIN_ID
 
 
@@ -66,7 +69,7 @@ class Sender:
         self.account: LocalAccount = Account.from_key(private_key)
 
     @property
-    def address(self) -> str:
+    def address(self) -> ChecksumAddress:
         return checksum(self.account.address)
 
     def _check_live_caps(self, borrow_usd: float | None, cumulative_pnl_usd: float) -> None:

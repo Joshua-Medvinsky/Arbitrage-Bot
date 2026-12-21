@@ -18,16 +18,44 @@ from arbbot.store import Store
 def db(tmp_path: Path) -> Path:
     path = tmp_path / "api.sqlite"
     st = Store(path)
-    st.set_status(mode="scenario", chain_id=31337, last_block=42, rpc_ok=True,
-                  config=load_settings(mode="scenario").public_view())
-    base = dict(cycle_id="c", pair="USDC/WETH", route="USDC->WETH on A | WETH->USDC on B", pools=["0xa", "0xb"],
-                borrow_token="0xusdc", borrow_symbol="USDC", borrow_decimals=6)
+    st.set_status(
+        mode="scenario",
+        chain_id=31337,
+        last_block=42,
+        rpc_ok=True,
+        config=load_settings(mode="scenario").public_view(),
+    )
+    base = dict(
+        cycle_id="c",
+        pair="USDC/WETH",
+        route="USDC->WETH on A | WETH->USDC on B",
+        pools=["0xa", "0xb"],
+        borrow_token="0xusdc",
+        borrow_symbol="USDC",
+        borrow_decimals=6,
+    )
     st.add_opportunity(block=40, **base, status=S.REJECTED, reason=S.NO_EDGE, detail="gap 3 bps")
-    oid = st.add_opportunity(block=41, **base, amount=2**100, gross_profit=5_000_000, status=S.PENDING, tx_hash="0xabc")
-    st.add_execution(opportunity_id=oid, tx_hash="0xabc", status="pending", borrow_token="0xusdc", borrow_symbol="USDC",
-                     borrow_decimals=6, amount=2**100, predicted_profit=5_000_000)
-    st.update_execution("0xabc", status="success", block=41, realized_profit=5_000_000, realized_net=4_000_000,
-                        realized_net_usd=4.0)
+    oid = st.add_opportunity(
+        block=41, **base, amount=2**100, gross_profit=5_000_000, status=S.PENDING, tx_hash="0xabc"
+    )
+    st.add_execution(
+        opportunity_id=oid,
+        tx_hash="0xabc",
+        status="pending",
+        borrow_token="0xusdc",
+        borrow_symbol="USDC",
+        borrow_decimals=6,
+        amount=2**100,
+        predicted_profit=5_000_000,
+    )
+    st.update_execution(
+        "0xabc",
+        status="success",
+        block=41,
+        realized_profit=5_000_000,
+        realized_net=4_000_000,
+        realized_net_usd=4.0,
+    )
     st.update_opportunity(oid, status=S.EXECUTED)
     st.close()
     return path
@@ -41,18 +69,33 @@ def test_rest_endpoints(db: Path) -> None:
     assert s["counts"] == {S.REJECTED: 1, S.EXECUTED: 1}
     assert s["rejections"] == {S.NO_EDGE: 1}
     assert s["cumulative_net_usd"] == 4.0
-    assert s["realized"] == [{"token": "0xusdc", "symbol": "USDC", "decimals": 6, "success": 1, "reverted": 0,
-                              "realized_profit": "5000000", "net_usd": 4.0}]
+    assert s["realized"] == [
+        {
+            "token": "0xusdc",
+            "symbol": "USDC",
+            "decimals": 6,
+            "success": 1,
+            "reverted": 0,
+            "realized_profit": "5000000",
+            "net_usd": 4.0,
+        }
+    ]
     opps = c.get("/api/opportunities").json()["items"]
     assert [o["status"] for o in opps] == [S.EXECUTED, S.REJECTED]  # newest first
     assert opps[0]["amount"] == str(2**100)  # big ints survive JSON as strings
-    assert c.get("/api/opportunities", params={"status": "rejected"}).json()["items"][0]["reason"] == S.NO_EDGE
+    assert (
+        c.get("/api/opportunities", params={"status": "rejected"}).json()["items"][0]["reason"] == S.NO_EDGE
+    )
     ex = c.get("/api/executions").json()["items"]
     assert ex[0]["tx_hash"] == "0xabc" and ex[0]["realized_profit"] == "5000000"
     pnl = c.get("/api/pnl").json()
     assert pnl["series"][-1]["cumulative_usd"] == 4.0
     cfg = c.get("/api/config").json()
-    assert cfg["read_only"] is True and cfg["config"]["mode"] == "scenario" and cfg["config"]["live_enabled"] is False
+    assert (
+        cfg["read_only"] is True
+        and cfg["config"]["mode"] == "scenario"
+        and cfg["config"]["live_enabled"] is False
+    )
     assert not any("key" in k or "rpc" in k for k in cfg["config"])
 
 

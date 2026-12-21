@@ -22,7 +22,7 @@ from web3 import Web3
 
 from arbbot import abis
 from arbbot.abis import forge_artifact
-from arbbot.chain import Chain
+from arbbot.chain import Chain, checksum
 from arbbot.config import load_settings
 from arbbot.engine import Engine, EngineContext
 from arbbot.execution.sender import Sender
@@ -105,18 +105,25 @@ class ScenarioResult:
                 f"simulated {fmt(o.get('simulated_profit'))} | realized {fmt(e['realized_profit'])} {sym} | "
                 f"gas {e['gas_used']} | net ${(e['realized_net_usd'] or 0):.2f} | tx {e['tx_hash']}"
                 + (f"\n           error: {e['error']}" if e.get("error") else "")
-                + (f"\n           note: {len(e['interfered_by'])} earlier tx(s) in the same block moved these pools first"
-                   if e.get("interfered_by") else "")
+                + (
+                    f"\n           note: {len(e['interfered_by'])} earlier tx(s) in the same block moved these pools first"
+                    if e.get("interfered_by")
+                    else ""
+                )
             )
         reasons: dict[str, int] = {}
         for o in self.opportunities:
             if o["status"] == "rejected":
                 reasons[o["reason"]] = reasons.get(o["reason"], 0) + 1
         lines.append(f"  opportunities: {len(self.opportunities)}  rejected by reason: {reasons or '{}'}")
-        lines.append(f"  bot token deltas: { {k: v for k, v in self.bot_deltas.items() if v} or '{}'}  "
-                     f"bot txs: {self.bot_txs_sent}  gas spent: {self.bot_eth_spent_wei / 1e18:.8f} ETH")
+        lines.append(
+            f"  bot token deltas: { {k: v for k, v in self.bot_deltas.items() if v} or '{}' }  "
+            f"bot txs: {self.bot_txs_sent}  gas spent: {self.bot_eth_spent_wei / 1e18:.8f} ETH"
+        )
         for a in self.attacks:
-            lines.append(f"  attack {a['kind']}: {'REVERTED' if not a['success'] else 'SUCCEEDED'} ({a.get('reason')})")
+            lines.append(
+                f"  attack {a['kind']}: {'REVERTED' if not a['success'] else 'SUCCEEDED'} ({a.get('reason')})"
+            )
         return lines
 
 
@@ -129,15 +136,19 @@ def _seed(env: SimEnv, pools: list[dict[str, Any]]) -> None:
         else:
             env.create_v3_pool(p["dex"], a, b, p["fee"], p["price"])
             for pos in p["positions"]:
-                env.mint_v3(p["dex"], a, b, p["fee"], pos["amounts"][0], pos["amounts"][1], pos.get("range_pct"))
+                env.mint_v3(
+                    p["dex"], a, b, p["fee"], pos["amounts"][0], pos["amounts"][1], pos.get("range_pct")
+                )
 
 
 def _prepare_attacks(env: SimEnv, actions: list[dict[str, Any]]) -> dict[str, Any]:
     ctx: dict[str, Any] = {}
     if any(a.get("type") == "attack" and a["kind"] == "foreign_flashloan" for a in actions):
         art = forge_artifact("FlashLoanHijacker", "Malicious")
-        h = env.w3.eth.contract(abi=art["abi"], bytecode=art["bytecode"]["object"]).constructor().transact(
-            {"from": env.roles["attacker"]}
+        h = (
+            env.w3.eth.contract(abi=art["abi"], bytecode=art["bytecode"]["object"])
+            .constructor()
+            .transact({"from": env.roles["attacker"]})
         )
         ctx["hijacker"] = env.w3.eth.wait_for_transaction_receipt(h)["contractAddress"]
         ctx["hijacker_abi"] = art["abi"]
@@ -147,7 +158,7 @@ def _prepare_attacks(env: SimEnv, actions: list[dict[str, Any]]) -> dict[str, An
 
 def _send_attack(env: SimEnv, act: dict[str, Any], ctx: dict[str, Any]) -> dict[str, Any]:
     attacker = env.roles["attacker"]
-    ex = env.w3.eth.contract(address=env.executor, abi=abis.executor_abi())
+    ex = env.w3.eth.contract(address=checksum(env.executor), abi=abis.executor_abi())
     params = {"from": attacker, "gas": 2_000_000}
     asset, other = env.token(act.get("asset", "USDC")), env.token(act.get("other", "WETH"))
     amount = env.units(act.get("asset", "USDC"), act.get("amount", 20_000))
@@ -157,7 +168,10 @@ def _send_attack(env: SimEnv, act: dict[str, Any], ctx: dict[str, Any]) -> dict[
         fn = hj.functions.attack(env.lender, env.executor, asset, other, amount)
     elif kind == "direct_execute":
         router = env.dexes["SushiV2"]["router"]
-        steps = [(0, router, asset, other, 0, False, "0x" + "00" * 20, 0), (0, router, other, asset, 0, False, "0x" + "00" * 20, 0)]
+        steps = [
+            (0, router, asset, other, 0, False, "0x" + "00" * 20, 0),
+            (0, router, other, asset, 0, False, "0x" + "00" * 20, 0),
+        ]
         fn = ex.functions.execute(asset, amount, steps, 0)
     elif kind == "direct_callback":
         fn = ex.functions.executeOperation(asset, amount, 0, env.executor, b"")
@@ -200,16 +214,22 @@ def run_scenario(spec: ScenarioSpec | str, db_path: Path | None = None) -> Scena
         exec_before = {sym: env.balance(addr, env.executor) for sym, addr in allow.items()}
 
         reg = registry_from_dict(env.registry)
-        settings = load_settings(mode="scenario", network="local", rpc_url=node.url, db_path=db_path, **spec.settings)
+        settings = load_settings(
+            mode="scenario", network="local", rpc_url=node.url, db_path=db_path, **spec.settings
+        )
         chain = Chain(node.url, reg.multicall3)
         store = Store(db_path)
         sender = Sender(chain, settings, env.keys["bot"])
-        engine = Engine(EngineContext(settings, reg, chain, store, sender, reg.executor, discovery_from_block=0))
+        engine = Engine(
+            EngineContext(settings, reg, chain, store, sender, reg.executor, discovery_from_block=0)
+        )
 
         node.set_automine(False)
         attacks: list[dict[str, Any]] = []
         for tick in range(spec.ticks):
-            for act in (a for a in spec.actions if a["tick"] == tick and a.get("phase", "before") == "before"):
+            for act in (
+                a for a in spec.actions if a["tick"] == tick and a.get("phase", "before") == "before"
+            ):
                 attacks += _run_action(env, act, attack_ctx)
             block = node.mine()
             engine.on_block(block)
@@ -226,7 +246,9 @@ def run_scenario(spec: ScenarioSpec | str, db_path: Path | None = None) -> Scena
         executions = store.executions(limit=100_000)
         opps = {o["id"]: o for o in store.opportunities(limit=100_000)}
         for e in executions:
-            e["interfered_by"] = _interference(env, e["tx_hash"], json.loads(opps[e["opportunity_id"]]["pools"]))
+            e["interfered_by"] = _interference(
+                env, e["tx_hash"], json.loads(opps[e["opportunity_id"]]["pools"])
+            )
         bot_after = {sym: env.balance(addr, bot) for sym, addr in allow.items()}
         exec_after = {sym: env.balance(addr, env.executor) for sym, addr in allow.items()}
         result = ScenarioResult(
@@ -257,6 +279,7 @@ def _interference(env: SimEnv, tx_hash: str, pools: list[str]) -> list[str]:
     watched = {p.lower() for p in pools}
     hits = []
     for h in block["transactions"][: rcpt["transactionIndex"]]:
+        assert isinstance(h, bytes)  # block fetched without full transactions: hashes only
         other = env.w3.eth.get_transaction_receipt(h)
         if any(lg["address"].lower() in watched for lg in other["logs"]):
             hits.append("0x" + bytes(h).hex())
@@ -266,8 +289,15 @@ def _interference(env: SimEnv, tx_hash: str, pools: list[str]) -> list[str]:
 def _run_action(env: SimEnv, act: dict[str, Any], attack_ctx: dict[str, Any]) -> list[dict[str, Any]]:
     kind = act.get("type", "swap")
     if kind == "swap":
-        env.send_swap(act["dex"], act["token_in"], act["token_out"], act["amount"], act.get("actor", "whale"),
-                      act.get("fee"), Web3.to_wei(act.get("priority_fee_gwei", 0.001), "gwei"))
+        env.send_swap(
+            act["dex"],
+            act["token_in"],
+            act["token_out"],
+            act["amount"],
+            act.get("actor", "whale"),
+            act.get("fee"),
+            Web3.to_wei(act.get("priority_fee_gwei", 0.001), "gwei"),
+        )
         return []
     if kind == "attack":
         return [_send_attack(env, act, attack_ctx)]

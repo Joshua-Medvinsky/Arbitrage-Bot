@@ -36,7 +36,9 @@ DEFAULT_PAGE = 100
 MAX_PAGE = 1_000
 
 
-def create_app(db_path: Path | str, static_dir: Path | str | None = None, ws_interval_s: float = 1.0) -> FastAPI:
+def create_app(
+    db_path: Path | str, static_dir: Path | str | None = None, ws_interval_s: float = 1.0
+) -> FastAPI:
     db = Path(db_path)
     app = FastAPI(title="arbbot", version="2.0.0", docs_url="/api/docs", openapi_url="/api/openapi.json")
 
@@ -62,8 +64,11 @@ def create_app(db_path: Path | str, static_dir: Path | str | None = None, ws_int
         }
 
     def pnl_payload(st: Store) -> dict[str, Any]:
-        return {"series": st.pnl_series(), "cumulative_net_usd": st.cumulative_net_usd(),
-                "realized": st.realized_summary()}
+        return {
+            "series": st.pnl_series(),
+            "cumulative_net_usd": st.cumulative_net_usd(),
+            "realized": st.realized_summary(),
+        }
 
     def snapshot(st: Store) -> dict[str, Any]:
         return {
@@ -93,14 +98,20 @@ def create_app(db_path: Path | str, static_dir: Path | str | None = None, ws_int
             return status_payload(st)
 
     @app.get("/api/opportunities")
-    def opportunities(limit: int = Query(DEFAULT_PAGE, ge=1, le=MAX_PAGE), after_id: int = Query(0, ge=0),
-                      status: str | None = None) -> dict[str, Any]:
+    def opportunities(
+        limit: int = Query(DEFAULT_PAGE, ge=1, le=MAX_PAGE),
+        after_id: int = Query(0, ge=0),
+        status: str | None = None,
+    ) -> dict[str, Any]:
         with reader() as st:
             return {"items": st.opportunities(limit=limit, after_id=after_id, status=status)}
 
     @app.get("/api/executions")
-    def executions(limit: int = Query(DEFAULT_PAGE, ge=1, le=MAX_PAGE), after_id: int = Query(0, ge=0),
-                   status: str | None = None) -> dict[str, Any]:
+    def executions(
+        limit: int = Query(DEFAULT_PAGE, ge=1, le=MAX_PAGE),
+        after_id: int = Query(0, ge=0),
+        status: str | None = None,
+    ) -> dict[str, Any]:
         with reader() as st:
             return {"items": st.executions(limit=limit, after_id=after_id, status=status)}
 

@@ -10,6 +10,8 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+from sim.anvil import DEV_KEYS, Anvil
+from sim.deploy import SimEnv, deploy_environment
 from web3 import Web3
 
 from arbbot.chain import Chain
@@ -18,8 +20,6 @@ from arbbot.engine import Engine, EngineContext
 from arbbot.execution.sender import Sender, SendGuardError
 from arbbot.registry import registry_from_dict
 from arbbot.store import Store
-from sim.anvil import DEV_KEYS, Anvil
-from sim.deploy import SimEnv, deploy_environment
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -63,7 +63,9 @@ def test_quotes_equal_real_router_swaps(env: SimEnv, tmp_path: Path) -> None:
                 quote = engine.quoter.quote_many([(pool, token_in, raw)])[0]
                 snap = env.node.snapshot()
                 before = env.balance(ref_out, env.roles["whale"])
-                env.swap(pool.dex, ref_in, ref_out, human, fee=pool.fee if pool.kind == "uniswap_v3" else None)
+                env.swap(
+                    pool.dex, ref_in, ref_out, human, fee=pool.fee if pool.kind == "uniswap_v3" else None
+                )
                 got = env.balance(ref_out, env.roles["whale"]) - before
                 env.node.revert(snap)
                 assert quote == got, f"{pool.label} {ref_in}->{ref_out} {human}: quote {quote} != swap {got}"
@@ -105,10 +107,24 @@ def test_paper_mode_engine_has_no_signer_even_on_a_local_chain(env: SimEnv, tmp_
 
 def test_cli_runs_a_scenario(tmp_path: Path) -> None:
     r = subprocess.run(
-        [sys.executable, "-m", "arbbot.cli", "scenario", "profitable_v2_v2", "--db", str(tmp_path / "cli.sqlite")],
-        cwd=REPO, capture_output=True, text=True, timeout=300,
-        env={"PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin:" + str(Path.home() / ".foundry/bin"),
-             "PYTHONPATH": f"{REPO}:{REPO / 'bot'}", "HOME": str(Path.home())},
+        [
+            sys.executable,
+            "-m",
+            "arbbot.cli",
+            "scenario",
+            "profitable_v2_v2",
+            "--db",
+            str(tmp_path / "cli.sqlite"),
+        ],
+        cwd=REPO,
+        capture_output=True,
+        text=True,
+        timeout=300,
+        env={
+            "PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin:" + str(Path.home() / ".foundry/bin"),
+            "PYTHONPATH": f"{REPO}:{REPO / 'bot'}",
+            "HOME": str(Path.home()),
+        },
     )
     assert r.returncode == 0, r.stderr[-2000:]
     assert "SUCCESS" in r.stdout and "realized" in r.stdout

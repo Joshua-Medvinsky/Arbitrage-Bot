@@ -9,6 +9,8 @@ from __future__ import annotations
 import os
 
 import pytest
+from sim.anvil import Anvil
+from sim.fork import DEADLINE, run_induced_arb, wrap_weth
 from web3 import Web3
 
 from arbbot import abis
@@ -18,8 +20,6 @@ from arbbot.doctor import run_doctor
 from arbbot.engine import Engine, EngineContext
 from arbbot.registry import load_registry
 from arbbot.store import Store
-from sim.anvil import Anvil
-from sim.fork import DEADLINE, run_induced_arb, wrap_weth
 
 pytestmark = pytest.mark.fork
 
@@ -27,8 +27,10 @@ RPC = os.environ.get("BASE_RPC_URL")
 FORK_BLOCK = int(os.environ.get("ARBBOT_FORK_BLOCK", DEFAULT_FORK_BLOCK))
 
 if not RPC:
-    pytest.skip("BASE_RPC_URL not set (run via `make e2e-fork`, which selects one with `arbbot rpc-probe`)",
-                allow_module_level=True)
+    pytest.skip(
+        "BASE_RPC_URL not set (run via `make e2e-fork`, which selects one with `arbbot rpc-probe`)",
+        allow_module_level=True,
+    )
 
 
 @pytest.fixture(scope="module")
@@ -55,8 +57,11 @@ def test_quote_accuracy_against_onchain_and_real_swaps(fork: Anvil, tmp_path) ->
     engine._refresh(list(engine.pools.values()), block)
 
     weth, usdc = reg.weth.lower(), reg.usd_token.lower()
-    pools = [p for p in engine.pools.values() if {p.token0.lower(), p.token1.lower()} == {weth, usdc}
-             and engine.adapters[p.dex].has_liquidity(p)]
+    pools = [
+        p
+        for p in engine.pools.values()
+        if {p.token0.lower(), p.token1.lower()} == {weth, usdc} and engine.adapters[p.dex].has_liquidity(p)
+    ]
     kinds = {p.kind for p in pools}
     assert {"uniswap_v3", "aerodrome_v2", "uniswap_v2"} <= kinds, kinds
 
@@ -69,12 +74,18 @@ def test_quote_accuracy_against_onchain_and_real_swaps(fork: Anvil, tmp_path) ->
             quote = engine.quoter.quote_many([(pool, reg.weth, amount)], block)[0]
             # (1) protocol's own quote
             if pool.kind == "uniswap_v2":
-                ref = chain.call(adapter.cfg.router, abis.UNI_V2_ROUTER, "getAmountsOut", amount, [reg.weth, reg.usd_token])[1]
+                ref = chain.call(
+                    adapter.cfg.router, abis.UNI_V2_ROUTER, "getAmountsOut", amount, [reg.weth, reg.usd_token]
+                )[1]
             elif pool.kind == "aerodrome_v2":
                 ref = chain.call(pool.address, abis.AERO_POOL, "getAmountOut", amount, reg.weth)
             else:
-                ref = chain.call(adapter.cfg.quoter, abis.UNI_V3_QUOTER_V2, "quoteExactInputSingle",
-                                 (reg.weth, reg.usd_token, amount, pool.fee, 0))[0]
+                ref = chain.call(
+                    adapter.cfg.quoter,
+                    abis.UNI_V3_QUOTER_V2,
+                    "quoteExactInputSingle",
+                    (reg.weth, reg.usd_token, amount, pool.fee, 0),
+                )[0]
             assert quote == ref, f"{pool.label} {pool.address}: adapter {quote} != protocol {ref}"
             # (2) a real swap through the real router, then roll back
             snap = fork.snapshot()
@@ -94,13 +105,16 @@ def _real_swap(node: Anvil, reg, adapter, pool, who: str, amount: int) -> int:  
     before = usdc.functions.balanceOf(who).call()
     if pool.kind == "uniswap_v2":
         fn = w3.eth.contract(address=router, abi=abis.UNI_V2_ROUTER).functions.swapExactTokensForTokens(
-            amount, 0, [reg.weth, reg.usd_token], who, DEADLINE)
+            amount, 0, [reg.weth, reg.usd_token], who, DEADLINE
+        )
     elif pool.kind == "aerodrome_v2":
         fn = w3.eth.contract(address=router, abi=abis.AERO_ROUTER).functions.swapExactTokensForTokens(
-            amount, 0, [(reg.weth, reg.usd_token, pool.stable, adapter.cfg.factory)], who, DEADLINE)
+            amount, 0, [(reg.weth, reg.usd_token, pool.stable, adapter.cfg.factory)], who, DEADLINE
+        )
     else:
         fn = w3.eth.contract(address=router, abi=abis.SWAP_ROUTER_02).functions.exactInputSingle(
-            (reg.weth, reg.usd_token, pool.fee, who, amount, 0, 0))
+            (reg.weth, reg.usd_token, pool.fee, who, amount, 0, 0)
+        )
     r = w3.eth.wait_for_transaction_receipt(fn.transact({"from": who}))
     assert r["status"] == 1
     return int(usdc.functions.balanceOf(who).call() - before)
@@ -115,7 +129,9 @@ def test_induced_arbitrage_with_real_aave_and_routers(tmp_path) -> None:  # type
     for e in r.executed:
         o = opps[e["opportunity_id"]]
         assert int(e["realized_profit"]) > 0
-        assert int(e["realized_profit"]) == int(o["simulated_profit"]), "on-chain result differs from simulation"
+        assert int(e["realized_profit"]) == int(o["simulated_profit"]), (
+            "on-chain result differs from simulation"
+        )
         assert int(e["realized_profit"]) == int(e["predicted_profit"]), "quote differs from on-chain result"
         assert int(e["realized_net"]) > 0, "net of gas must be positive"
         sym = e["borrow_symbol"]
@@ -126,15 +142,18 @@ def test_induced_arbitrage_with_real_aave_and_routers(tmp_path) -> None:  # type
 
 def test_sender_never_signs_for_real_base(tmp_path) -> None:  # type: ignore[no-untyped-def]
     """Pointed straight at the real Base RPC, no non-live configuration may produce a signer."""
+    from sim.anvil import DEV_KEYS
+
     from arbbot.config import LIVE_OPT_IN_PHRASE
     from arbbot.execution.sender import Sender, SendGuardError
-    from sim.anvil import DEV_KEYS
 
     reg = load_registry("base")
     chain = Chain(RPC, reg.multicall3)  # type: ignore[arg-type]
     assert chain.chain_id == 8453
     configs = [dict(mode=m) for m in ("scenario", "fork", "paper", "live")]  # live without the opt-in phrase
-    configs += [dict(mode=m, live=LIVE_OPT_IN_PHRASE) for m in ("scenario", "fork", "paper")]  # phrase, wrong mode
+    configs += [
+        dict(mode=m, live=LIVE_OPT_IN_PHRASE) for m in ("scenario", "fork", "paper")
+    ]  # phrase, wrong mode
     configs += [dict(mode="live", live="yes")]  # wrong phrase
     for cfg in configs:
         settings = load_settings(network="base", rpc_url=RPC, db_path=tmp_path / "x.sqlite", **cfg)

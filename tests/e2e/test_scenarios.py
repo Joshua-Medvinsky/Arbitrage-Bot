@@ -16,9 +16,9 @@ from __future__ import annotations
 import json
 
 import pytest
+from sim.scenario import ScenarioResult, all_scenarios, run_scenario
 
 from arbbot import store as S
-from sim.scenario import ScenarioResult, all_scenarios, run_scenario
 
 pytestmark = pytest.mark.e2e
 
@@ -38,8 +38,14 @@ SCENARIOS = all_scenarios()
 
 def test_all_required_scenarios_exist() -> None:
     required = {
-        "profitable_v2_v2", "profitable_v3_v2", "gap_below_costs", "thin_liquidity", "race_lost",
-        "price_shock_sequence", "malicious_flashloan", "spoofed_symbol",
+        "profitable_v2_v2",
+        "profitable_v3_v2",
+        "gap_below_costs",
+        "thin_liquidity",
+        "race_lost",
+        "price_shock_sequence",
+        "malicious_flashloan",
+        "spoofed_symbol",
     }
     assert required <= set(SCENARIOS)
 
@@ -115,11 +121,17 @@ def test_expectations(name: str) -> None:
     for reason in x.get("rejected_reasons_include", []):
         assert reason in reasons, f"expected a rejection with reason {reason}, got {reasons}"
     if "some_rejection_detail_contains" in x:
-        assert any(x["some_rejection_detail_contains"] in (o["detail"] or "") for o in r.opportunities
-                   if o["status"] == S.REJECTED and o["amount"] is not None)
+        assert any(
+            x["some_rejection_detail_contains"] in (o["detail"] or "")
+            for o in r.opportunities
+            if o["status"] == S.REJECTED and o["amount"] is not None
+        )
     if "executed_route_contains" in x:
-        assert any(x["executed_route_contains"] in json.dumps(o["route"]) for o in r.opportunities
-                   if o["status"] == S.EXECUTED)
+        assert any(
+            x["executed_route_contains"] in json.dumps(o["route"])
+            for o in r.opportunities
+            if o["status"] == S.EXECUTED
+        )
     if "detected_within_blocks" in x:
         first_block = min(o["block"] for o in r.opportunities)
         first_exec = min(o["block"] for o in r.opportunities if o["status"] == S.EXECUTED)
@@ -138,7 +150,11 @@ def test_expectations(name: str) -> None:
         assert needle in a["reason"], a
     if "fake_pools_ignored" in x:
         fake = {addr.lower() for addr in r.extra_tokens.values()}
-        ignored = [p for p in r.pools if not p["tracked"] and (p["token0"].lower() in fake or p["token1"].lower() in fake)]
+        ignored = [
+            p
+            for p in r.pools
+            if not p["tracked"] and (p["token0"].lower() in fake or p["token1"].lower() in fake)
+        ]
         assert len(ignored) == x["fake_pools_ignored"], r.pools
         assert all("not allowlisted" in (p["note"] or "") for p in ignored)
     if x.get("no_opportunity_touches_fake_pools"):
@@ -146,7 +162,7 @@ def test_expectations(name: str) -> None:
         for o in r.opportunities:
             assert not ({a.lower() for a in json.loads(o["pools"])} & fake_pools), o
     if "max_size_fraction_of_thin_pool" in x:
-        thin = [p for p in r.spec.pools if p["dex"] == "SushiV2" and p["pair"] == ["WETH", "DAI"]][0]
+        thin = next(p for p in r.spec.pools if p["dex"] == "SushiV2" and p["pair"] == ["WETH", "DAI"])
         dai_reserve = thin["amounts"][1] * 10**18
         for e in r.executed:
             if e["borrow_symbol"] == "DAI":

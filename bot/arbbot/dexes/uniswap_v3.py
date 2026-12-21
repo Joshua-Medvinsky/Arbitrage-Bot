@@ -12,10 +12,18 @@ from arbbot.chain import Call, checksum
 from arbbot.dexes.base import ZERO_ADDRESS, DexAdapter, DexKind, Pool, StepTuple
 
 Q96 = 2**96
-SWAP_V3 = "0x" + Web3.keccak(text="Swap(address,address,int256,int256,uint160,uint128,int24)").hex().removeprefix("0x")
-MINT_V3 = "0x" + Web3.keccak(text="Mint(address,address,int24,int24,uint128,uint256,uint256)").hex().removeprefix("0x")
-BURN_V3 = "0x" + Web3.keccak(text="Burn(address,int24,int24,uint128,uint256,uint256)").hex().removeprefix("0x")
-POOL_CREATED_V3 = "0x" + Web3.keccak(text="PoolCreated(address,address,uint24,int24,address)").hex().removeprefix("0x")
+SWAP_V3 = "0x" + Web3.keccak(
+    text="Swap(address,address,int256,int256,uint160,uint128,int24)"
+).hex().removeprefix("0x")
+MINT_V3 = "0x" + Web3.keccak(
+    text="Mint(address,address,int24,int24,uint128,uint256,uint256)"
+).hex().removeprefix("0x")
+BURN_V3 = "0x" + Web3.keccak(text="Burn(address,int24,int24,uint128,uint256,uint256)").hex().removeprefix(
+    "0x"
+)
+POOL_CREATED_V3 = "0x" + Web3.keccak(
+    text="PoolCreated(address,address,uint24,int24,address)"
+).hex().removeprefix("0x")
 
 
 class UniswapV3Adapter(DexAdapter):
@@ -25,12 +33,17 @@ class UniswapV3Adapter(DexAdapter):
 
     def discovery_calls(self, token_a: str, token_b: str) -> list[tuple[Call, dict[str, Any]]]:
         return [
-            (self.chain.make_call(self.cfg.factory, abis.UNI_V3_FACTORY, "getPool", token_a, token_b, fee), {"fee": fee})
+            (
+                self.chain.make_call(self.cfg.factory, abis.UNI_V3_FACTORY, "getPool", token_a, token_b, fee),
+                {"fee": fee},
+            )
             for fee in self.cfg.fee_tiers
         ]
 
     def make_pool(self, address: str, token0: str, token1: str, meta: dict[str, Any]) -> Pool:
-        return Pool(self.name, self.kind, checksum(address), checksum(token0), checksum(token1), int(meta["fee"]))
+        return Pool(
+            self.name, self.kind, checksum(address), checksum(token0), checksum(token1), int(meta["fee"])
+        )
 
     def creation_event_topic(self) -> str | None:
         return POOL_CREATED_V3
@@ -79,6 +92,12 @@ class UniswapV3Adapter(DexAdapter):
 
     def step(self, pool: Pool, token_in: str, min_out: int) -> StepTuple:
         return (
-            int(self.dex_kind), self.cfg.router, checksum(token_in), checksum(pool.other(token_in)),
-            pool.fee, False, ZERO_ADDRESS, int(min_out),
+            int(self.dex_kind),
+            self.cfg.router,
+            checksum(token_in),
+            checksum(pool.other(token_in)),
+            pool.fee,
+            False,
+            ZERO_ADDRESS,
+            int(min_out),
         )

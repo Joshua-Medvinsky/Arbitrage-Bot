@@ -21,11 +21,11 @@ import httpx2 as httpx
 import pytest
 import uvicorn
 import websockets
+from sim.anvil import free_port
+from sim.scenario import ScenarioResult, run_scenario
 
 from arbbot.api import create_app
 from arbbot.store import Store
-from sim.anvil import free_port
-from sim.scenario import ScenarioResult, run_scenario
 
 pytestmark = pytest.mark.e2e
 
@@ -58,8 +58,14 @@ def api(scenario: ScenarioResult) -> Iterator[str]:
     if not (DIST / "index.html").is_file():
         pytest.fail("frontend/dist is missing: run `make frontend` (npm ci && npm run build) first")
     port = free_port()
-    server = uvicorn.Server(uvicorn.Config(create_app(scenario.db_path, static_dir=DIST, ws_interval_s=0.2),
-                                           host="127.0.0.1", port=port, log_level="warning"))
+    server = uvicorn.Server(
+        uvicorn.Config(
+            create_app(scenario.db_path, static_dir=DIST, ws_interval_s=0.2),
+            host="127.0.0.1",
+            port=port,
+            log_level="warning",
+        )
+    )
     t = threading.Thread(target=server.run, daemon=True)
     t.start()
     base = f"http://127.0.0.1:{port}"
@@ -93,7 +99,10 @@ def test_rest_matches_database_and_chain(scenario: ScenarioResult, api: str) -> 
     status = httpx.get(f"{api}/api/status").json()
     assert status["counts"] == db.count_opportunities()
     assert status["rejections"] == db.rejection_reasons()
-    assert status["cumulative_net_usd"] == pytest.approx(db.cumulative_net_usd()) and status["cumulative_net_usd"] > 0
+    assert (
+        status["cumulative_net_usd"] == pytest.approx(db.cumulative_net_usd())
+        and status["cumulative_net_usd"] > 0
+    )
     assert status["status"]["chain_id"] == 31337
     pnl = httpx.get(f"{api}/api/pnl").json()
     assert pnl["series"] == db.pnl_series()
@@ -124,12 +133,18 @@ def test_dashboard_in_a_real_browser(scenario: ScenarioResult, api: str) -> None
     assert npx, "node/npx is required for the Playwright check"
     (e,) = scenario.executed
     total = Store.open_readonly(scenario.db_path).cumulative_net_usd()
-    env = {**os.environ, "DASHBOARD_URL": api, "EXPECT_TX": e["tx_hash"], "EXPECT_PNL": usd(total),
-           "EXPECT_REALIZED": human(int(e["realized_profit"]), int(e["borrow_decimals"])),
-           "EXPECT_ROUTE": next(o["route"] for o in scenario.opportunities if o["id"] == e["opportunity_id"]),
-           "EXPECT_EXECUTED": "1"}
-    r = subprocess.run([npx, "playwright", "test"], cwd=FRONTEND, env=env, capture_output=True, text=True,
-                       timeout=180)
+    env = {
+        **os.environ,
+        "DASHBOARD_URL": api,
+        "EXPECT_TX": e["tx_hash"],
+        "EXPECT_PNL": usd(total),
+        "EXPECT_REALIZED": human(int(e["realized_profit"]), int(e["borrow_decimals"])),
+        "EXPECT_ROUTE": next(o["route"] for o in scenario.opportunities if o["id"] == e["opportunity_id"]),
+        "EXPECT_EXECUTED": "1",
+    }
+    r = subprocess.run(
+        [npx, "playwright", "test"], cwd=FRONTEND, env=env, capture_output=True, text=True, timeout=180
+    )
     print(r.stdout[-3000:])
     assert r.returncode == 0, r.stdout[-3000:] + r.stderr[-2000:]
     assert "1 passed" in r.stdout
