@@ -108,6 +108,26 @@ def test_websocket_pushes_snapshot(db: Path) -> None:
     assert msg["status"]["last_block"] == 42
 
 
+def test_websocket_pushes_again_when_the_engine_writes(db: Path) -> None:
+    with TestClient(create_app(db, ws_interval_s=0.02)).websocket_connect("/ws") as ws:
+        first = ws.receive_json()
+        assert "0xdef" not in {e["tx_hash"] for e in first["executions"]}
+        writer = Store(db)
+        writer.add_execution(
+            opportunity_id=2,
+            tx_hash="0xdef",
+            status="pending",
+            borrow_token="0xusdc",
+            borrow_symbol="USDC",
+            borrow_decimals=6,
+            amount=1,
+            predicted_profit=1,
+        )
+        writer.close()
+        second = ws.receive_json()
+    assert {e["tx_hash"]: e["status"] for e in second["executions"]}["0xdef"] == "pending"
+
+
 def test_api_is_read_only(db: Path) -> None:
     c = TestClient(create_app(db))
     for method in ("post", "put", "patch", "delete"):
@@ -120,3 +140,14 @@ def test_missing_database_is_reported(tmp_path: Path) -> None:
     c = TestClient(create_app(tmp_path / "nope.sqlite"))
     assert c.get("/api/health").json()["db"] is False
     assert c.get("/api/status").status_code == 503
+
+
+def test_database_without_tables_yet_is_not_an_error(tmp_path: Path) -> None:
+    """SQLite creates the file a moment before the engine creates its tables."""
+    path = tmp_path / "new.sqlite"
+    sqlite3.connect(path).execute("PRAGMA journal_mode=WAL").close()
+    c = TestClient(create_app(path, ws_interval_s=0.02))
+    assert c.get("/api/health").json()["db"] is False
+    assert c.get("/api/status").status_code == 503
+    with c.websocket_connect("/ws") as ws:
+        assert ws.receive_json()["type"] == "waiting"

@@ -138,6 +138,14 @@ class Store:
         self._db.row_factory = sqlite3.Row
         return self
 
+    def has_schema(self) -> bool:
+        """True once every table exists (``executions`` is created last)."""
+        try:
+            q = "SELECT 1 FROM sqlite_master WHERE type='table' AND name='executions'"
+            return self._db.execute(q).fetchone() is not None
+        except sqlite3.OperationalError:
+            return False
+
     def realized_summary(self) -> list[dict[str, Any]]:
         """Per borrow token: successful trades, reverted trades, realised profit (raw units, as text) and net USD."""
         rows = self._db.execute(

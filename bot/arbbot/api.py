@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import sqlite3
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -42,9 +43,22 @@ def create_app(
     db = Path(db_path)
     app = FastAPI(title="arbbot", version="2.0.0", docs_url="/api/docs", openapi_url="/api/openapi.json")
 
+    def ready() -> bool:
+        """The engine has created the database AND its tables (the file appears a moment before them)."""
+        if not db.exists():
+            return False
+        try:
+            st = Store.open_readonly(db)
+        except sqlite3.OperationalError:
+            return False
+        try:
+            return st.has_schema()
+        finally:
+            st.close()
+
     @contextlib.contextmanager
     def reader() -> Iterator[Store]:
-        if not db.exists():
+        if not ready():
             raise HTTPException(503, f"no database yet at {db.name}: start the engine first")
         st = Store.open_readonly(db)
         try:
@@ -90,7 +104,7 @@ def create_app(
 
     @app.get("/api/health")
     def health() -> dict[str, Any]:
-        return {"ok": True, "db": db.exists()}
+        return {"ok": True, "db": ready()}
 
     @app.get("/api/status")
     def status() -> dict[str, Any]:
@@ -131,7 +145,7 @@ def create_app(
         last: tuple[Any, ...] | None = None
         try:
             while True:
-                if db.exists():
+                if last is not None or ready():
                     st = Store.open_readonly(db)
                     try:
                         fp = fingerprint(st)

@@ -46,21 +46,20 @@ def human(raw: int, decimals: int, max_frac: int = 6) -> str:
 
 
 @pytest.fixture(scope="module")
-def scenario(tmp_path_factory: pytest.TempPathFactory) -> ScenarioResult:
-    r = run_scenario("profitable_v2_v2", tmp_path_factory.mktemp("s9") / "s9.sqlite")
-    print("\n" + "\n".join(r.summary_lines()))
-    assert len(r.executed) == 1
-    return r
+def db_path(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return tmp_path_factory.mktemp("s9") / "s9.sqlite"
 
 
 @pytest.fixture(scope="module")
-def api(scenario: ScenarioResult) -> Iterator[str]:
+def api(db_path: Path) -> Iterator[str]:
+    """The API is up before the engine has written anything, as when an operator opens the dashboard first."""
     if not (DIST / "index.html").is_file():
-        pytest.fail("frontend/dist is missing: run `make frontend` (npm ci && npm run build) first")
+        pytest.fail("frontend/dist is missing: run `make build` first")
+    assert not db_path.exists()
     port = free_port()
     server = uvicorn.Server(
         uvicorn.Config(
-            create_app(scenario.db_path, static_dir=DIST, ws_interval_s=0.2),
+            create_app(db_path, static_dir=DIST, ws_interval_s=0.05),
             host="127.0.0.1",
             port=port,
             log_level="warning",
@@ -78,6 +77,58 @@ def api(scenario: ScenarioResult) -> Iterator[str]:
     yield base
     server.should_exit = True
     t.join(timeout=5)
+
+
+@pytest.fixture(scope="module")
+def live_messages(api: str) -> Iterator[list[dict]]:
+    """Everything a WebSocket client that connected before the run receives, in order."""
+    received: list[dict] = []
+    connected, stop = threading.Event(), threading.Event()
+
+    async def listen() -> None:
+        async with websockets.connect(api.replace("http", "ws") + "/ws", max_size=None) as ws:
+            connected.set()
+            while not stop.is_set():
+                try:
+                    received.append(json.loads(await asyncio.wait_for(ws.recv(), timeout=0.2)))
+                except TimeoutError:
+                    continue
+
+    t = threading.Thread(target=lambda: asyncio.run(listen()), daemon=True)
+    t.start()
+    assert connected.wait(10), "WebSocket client could not connect"
+    yield received
+    stop.set()
+    t.join(timeout=5)
+
+
+@pytest.fixture(scope="module")
+def scenario(db_path: Path, api: str, live_messages: list[dict]) -> ScenarioResult:
+    assert httpx.get(f"{api}/api/status").status_code == 503  # nothing to show yet, and it says so
+    r = run_scenario("profitable_v2_v2", db_path)
+    print("\n" + "\n".join(r.summary_lines()))
+    assert len(r.executed) == 1
+    return r
+
+
+def test_websocket_pushes_the_trade_while_it_happens(
+    scenario: ScenarioResult, live_messages: list[dict]
+) -> None:
+    (e,) = scenario.executed
+
+    def settled() -> list[dict]:
+        return [
+            m for m in list(live_messages) if any(x["status"] == "success" for x in m.get("executions", []))
+        ]
+
+    deadline = time.time() + 10
+    while not settled() and time.time() < deadline:
+        time.sleep(0.05)
+    assert live_messages[0]["type"] == "waiting"  # connected before the engine had a database
+    assert settled(), "the executed trade was never pushed to an already-connected client"
+    (row,) = settled()[-1]["executions"]
+    assert row["tx_hash"] == e["tx_hash"]
+    assert int(row["realized_profit"]) == scenario.bot_deltas[row["borrow_symbol"]] > 0
 
 
 def test_rest_matches_database_and_chain(scenario: ScenarioResult, api: str) -> None:
