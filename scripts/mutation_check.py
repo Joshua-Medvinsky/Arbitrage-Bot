@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Mutation check: break each safety-critical line on purpose and prove the test suite notices.
 
-For every mutation: apply it, run the tests that guard that line, and require them to FAIL ("killed").
+For every mutation: apply it, run the tests that guard that line, and require a named test to FAIL ("killed").
 The original source is always restored (also on Ctrl-C), compiled contract artifacts are rebuilt after a
 Solidity mutation, and the script verifies byte-for-byte that every file is back to its original content.
 
@@ -87,7 +87,7 @@ MUTATIONS = [
         "min_profit",
         "ArbExecutor: minProfit is no longer enforced",
         "contracts/src/ArbExecutor.sol",
-        "        if (balance < floor + minProfit) {",
+        "        if (balance < floor || balance - floor < minProfit) {",
         "        if (false) {",
         ((*FORGE,),),
         cwd="contracts",
@@ -131,6 +131,97 @@ MUTATIONS = [
         "    return -(-(amount * premium_bps) // 10_000)",
         "    return (amount * premium_bps + 5_000) // 10_000",
         ((*PY, "tests/unit/test_math.py", "-k", "premium"),),
+    ),
+    Mutation(
+        "trade_auth",
+        "ArbExecutor: anyone may call execute()",
+        "contracts/src/ArbExecutor.sol",
+        "if (msg.sender != operator && msg.sender != owner())",
+        "if (false)",
+        ((*FORGE,),),
+        cwd="contracts",
+    ),
+    Mutation(
+        "step_floor",
+        "ArbExecutor: per-step minAmountOut no longer enforced by the executor",
+        "contracts/src/ArbExecutor.sol",
+        "if (amountOut < s.minAmountOut)",
+        "if (false)",
+        ((*FORGE,),),
+        cwd="contracts",
+    ),
+    Mutation(
+        "partial_fill",
+        "ArbExecutor: a partly filled middle step is accepted",
+        "contracts/src/ArbExecutor.sol",
+        "if (index > 0 && spent != amountIn)",
+        "if (false)",
+        ((*FORGE,),),
+        cwd="contracts",
+    ),
+    Mutation(
+        "live_caps_unwired",
+        "sender.py: per-trade cap and loss kill switch never consulted",
+        "bot/arbbot/execution/sender.py",
+        "            check_live_caps(self.settings, borrow_usd, cumulative_pnl_usd)\n",
+        "            pass\n",
+        ((*PY, "tests/unit/test_safety.py"),),
+    ),
+    Mutation(
+        "gas_underreported",
+        "engine.py: gas booked at a tenth of what was paid",
+        "bot/arbbot/engine.py",
+        'gas_wei = gas_used * int(rcpt.get("effectiveGasPrice", 0))',
+        'gas_wei = gas_used // 10 * int(rcpt.get("effectiveGasPrice", 0))',
+        ((*PY, "tests/e2e/test_scenarios.py"),),
+    ),
+    Mutation(
+        "half_the_routes",
+        "cycles.py: only one borrow direction is searched",
+        "bot/arbbot/strategy/cycles.py",
+        "for borrow, mid in ((a, b), (b, a)):",
+        "for borrow, mid in ((a, b),):",
+        ((*PY, "tests/e2e/test_scenarios.py"),),
+    ),
+    Mutation(
+        "engine_blind_at_first",
+        "engine.py: the first blocks after start are not evaluated",
+        "bot/arbbot/engine.py",
+        "        if self._dirty:\n            pairs,",
+        "        if self._dirty and self.blocks_processed > 2:\n            pairs,",
+        ((*PY, "tests/e2e/test_scenarios.py"),),
+    ),
+    Mutation(
+        "lost_on_rpc_error",
+        "engine.py: an RPC error during evaluation drops the opportunity",
+        "bot/arbbot/engine.py",
+        "                self._dirty |= pairs  # an RPC error must not lose the opportunity\n",
+        "",
+        ((*PY, "tests/integration/test_operations.py", "-k", "rpc_error"),),
+    ),
+    Mutation(
+        "late_logs_ignored",
+        "engine.py: events a lagging node left out are never looked at",
+        "bot/arbbot/engine.py",
+        "or self._seen_logs_primed)",
+        "or False)",
+        ((*PY, "tests/integration/test_operations.py", "-k", "served_late"),),
+    ),
+    Mutation(
+        "lost_send_response",
+        "sender.py: a send without an answer is treated as not sent",
+        "bot/arbbot/execution/sender.py",
+        "        except Exception as exc:  # outcome unknown",
+        "        except KeyError as exc:  # outcome unknown",
+        ((*PY, "tests/integration/test_operations.py", "-k", "response_is_lost"),),
+    ),
+    Mutation(
+        "dust_price",
+        "costs.py: any direct pool sets the price, however small",
+        "bot/arbbot/strategy/costs.py",
+        "if pool is None or pool.reserve_of(to.address) < via_depth * r2:",
+        "if pool is None:",
+        ((*PY, "tests/integration/test_operations.py", "-k", "dust_pool"),),
     ),
 ]
 
@@ -213,16 +304,17 @@ def main() -> int:
             for cmd in m.tests:
                 ok, out = run(cmd, m.cwd)
                 if not ok:
-                    killed, killers = True, failing_tests(out)
+                    killers = failing_tests(out)
+                    killed = bool(killers)  # a crash or import error is not a test noticing anything
                     break
             path.write_bytes(originals[m.file])
             dt = time.time() - t0
             results.append((m, killed, dt))
             print(f"[{'KILLED ' if killed else 'SURVIVED'}] {m.name:20} {m.what}  ({dt:.1f}s)")
             if killed:
-                print(f"           killed by: {', '.join(killers) or '(see output: no test names parsed)'}")
+                print(f"           killed by: {', '.join(killers)}")
             else:
-                print("    tests still pass with this line broken:\n    " + tail(out).replace("\n", "\n    "))
+                print("    no test failed with this line broken:\n    " + tail(out).replace("\n", "\n    "))
     finally:
         restore()
         if touched_contracts:  # do not leave artifacts compiled from mutated source
