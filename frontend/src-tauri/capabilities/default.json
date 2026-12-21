@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Nothing is exposed to the page: the dashboard talks only to the local API over HTTP/WS.",
+  "windows": [],
+  "permissions": []
+}

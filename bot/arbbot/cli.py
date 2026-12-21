@@ -167,11 +167,33 @@ def cmd_fork_smoke(a: argparse.Namespace) -> int:
     return 0 if r.executed else 1
 
 
+def _exit_with_parent(pid: int, interval_s: float = 1.0) -> None:
+    """Desktop sidecar: stop serving as soon as the app that launched us is gone (even if it was killed)."""
+    import os
+    import threading
+
+    def watch() -> None:
+        while True:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                os._exit(0)
+            except PermissionError:
+                pass
+            time.sleep(interval_s)
+
+    threading.Thread(target=watch, daemon=True, name="parent-watchdog").start()
+
+
 def cmd_api(a: argparse.Namespace) -> int:
+    import os
+
     import uvicorn
 
     from arbbot.api import create_app
 
+    if os.environ.get("ARBBOT_PARENT_PID", "").isdigit():
+        _exit_with_parent(int(os.environ["ARBBOT_PARENT_PID"]))
     app = create_app(Path(a.db), static_dir=Path(a.static) if a.static else None)
     uvicorn.run(app, host=a.host, port=a.port, log_level="info")
     return 0

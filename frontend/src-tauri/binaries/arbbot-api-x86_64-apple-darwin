@@ -1,0 +1,12 @@
+#!/bin/sh
+# Tauri sidecar: runs the Python API (`arbbot api`) from a checkout of this repository with uv.
+# ARBBOT_HOME overrides the checkout; otherwise it is found by walking up from this script.
+export PATH="$HOME/.local/bin:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin:$PATH"
+d="$(cd "$(dirname "$0")" && pwd)"
+while [ "$d" != "/" ] && [ ! -f "$d/bot/arbbot/api.py" ]; do d="$(dirname "$d")"; done
+ROOT="${ARBBOT_HOME:-$d}"
+if [ ! -f "$ROOT/bot/arbbot/api.py" ]; then
+  echo "arbbot-api: cannot find the arbbot checkout; set ARBBOT_HOME" >&2
+  exit 2
+fi
+exec uv run --project "$ROOT" arbbot api --static "$ROOT/frontend/dist" "$@"
