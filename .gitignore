@@ -1,182 +1,50 @@
-# Environment variables
+# Secrets
 .env
-.env.local
-.env.production
+.env.*
+!.env.example
 
 # Python
 __pycache__/
 *.py[cod]
-*$py.class
-*.so
-.Python
-build/
-develop-eggs/
-dist/
-downloads/
-eggs/
-.eggs/
-lib/
-lib64/
-parts/
-sdist/
-var/
-wheels/
+.venv/
 *.egg-info/
-.installed.cfg
-*.egg
-MANIFEST
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
 
-# Virtual environments
-venv/
-env/
-ENV/
-env.bak/
-venv.bak/
-
-# IDE
-.vscode/
-.idea/
-*.swp
-*.swo
-*~
-
-# Visual Studio 2022
-.vs/
-*.user
-*.suo
-*.userosscache
-*.sln.docstates
-*.userprefs
-bin/
-obj/
-*.vsidx
-*.vspscc
-*.vssscc
-.builds
-*.pidb
-*.svclog
-*.scc
-*.aps
-*.ncb
-*.opendb
-*.opensdf
-*.sdf
-*.cachefile
-*.VC.db
-*.VC.VC.opendb
-*.psess
-*.vsp
-*.vspx
-*.sap
-ipch/
-$tf/
-*.gpState
-_ReSharper*/
-[Tt]est[Rr]esult*/
-[Bb]uild[Ll]og.
-*.VisualState.xml
-TestResult.xml
-[Dd]ebug/
-[Dd]ebugPublic/
-[Rr]elease/
-[Rr]eleases/
-x64/
-x86/
-[Aa][Rr][Mm]/
-[Aa][Rr][Mm]64/
-bld/
-[Ll]og/
-[Ll]ogs/
-
-# Logs
+# Runtime data
+data/
 logs/
-*.log
-
-# Foundry
-cache/
-out/
-broadcast/
-
-# Node modules (if any)
-node_modules/
-
-# OS
-.DS_Store
-.DS_Store?
-._*
-.Spotlight-V100
-.Trashes
-ehthumbs.db
-Thumbs.db
-
-# Temporary files
-*.tmp
-*.temp
-*.bak
-
-# Private keys and secrets
-*.pem
-*.key
-private_key.txt
-secrets.txt
-
-# Database
-*.db
 *.sqlite
 *.sqlite3
+*.db
 
-# Coverage reports
-htmlcov/
-.coverage
-.coverage.*
-coverage.xml
-*.cover
-.hypothesis/
-.pytest_cache/
-
-# Jupyter Notebook
-.ipynb_checkpoints
-
-# pyenv
-.python-version
-
-# mypy
-.mypy_cache/
-.dmypy.json
-dmypy.json
-
-# Rope project settings
-.ropeproject
-
-# mkdocs documentation
-/site
-
-# Pyre type checker
-.pyre/
-
-# Rust/Tauri build artifacts
-target/
-frontend/src-tauri/target/
-src-tauri/target/
-
-# Tauri WiX build files
-frontend/src-tauri/target/
-*.msi
-*.deb
-*.rpm
-*.AppImage
-*.dmg
-
-# Build outputs
-dist/
-build/
-out/
-
-# PyInstaller
-*.spec
-
-# Project specific
-contracts/lib/
+# Foundry
 contracts/out/
 contracts/cache/
 contracts/broadcast/
+
+# Node / frontend
+node_modules/
+dist/
+frontend/test-results/
+frontend/playwright-report/
+frontend/blob-report/
+
+# Tauri / Rust
+target/
+frontend/src-tauri/gen/
+
+# Binaries / installers (never commit)
+*.exe
+*.msi
+*.dmg
+*.app
+
+# OS / IDE
+.DS_Store
+.vscode/
+.idea/
+*.swp
