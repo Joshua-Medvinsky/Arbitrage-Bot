@@ -5,8 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit -p tsconfig.json && vite build",
-    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "build": "npm run typecheck && vite build",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.node.json",
     "lint": "oxlint --deny-warnings src e2e",
     "preview": "vite preview",
     "test:e2e": "playwright test",
@@ -19,6 +19,7 @@
   "devDependencies": {
     "@playwright/test": "1.66.1",
     "@tauri-apps/cli": "2.13.1",
+    "@types/node": "24.19.5",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.3.1",
