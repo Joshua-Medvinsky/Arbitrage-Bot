@@ -64,8 +64,9 @@ class Settings(BaseSettings):
     min_profit_usd: float = 0.0
     #: Upper bound on the flash-loan size, in USD.
     max_borrow_usd: float = 250_000.0
-    #: Lower bound on the size the optimiser will consider, in USD.
-    min_borrow_usd: float = 10.0
+    #: Lower bound on the size the optimiser will consider, in USD. Real arbitrages on Base worth fractions of a
+    #: cent are sized at a few dollars; a $10 floor hid them.
+    min_borrow_usd: float = 1.0
     #: Per-step minAmountOut = quote * (1 - step_slippage_bps / 1e4). The minProfit check is the real guard.
     step_slippage_bps: int = 100
     #: Ignore pools whose shallower side is worth less than this (USD).

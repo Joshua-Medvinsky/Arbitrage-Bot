@@ -33,7 +33,7 @@ from arbbot.registry import Registry
 from arbbot.store import Store, WrongChainDatabase
 from arbbot.strategy.costs import GasCost, PriceBook, l1_fee_wei, net_profit
 from arbbot.strategy.cycles import Cycle, enumerate_cycles, group_by_pair, marginal_edge
-from arbbot.strategy.sizing import Quoter, SizedTrade, optimise_size
+from arbbot.strategy.sizing import Quoter, SizedTrade, optimise_sizes
 
 log = logging.getLogger("arbbot.engine")
 
@@ -346,10 +346,21 @@ class Engine:
         live_pools = [p for p in self.pools.values() if self.adapters[p.dex].has_liquidity(p)]
         by_pair = group_by_pair(live_pools)
         book = PriceBook(live_pools, self.registry.weth_token, self.registry.usd)
+        sizeable = [
+            (cycle, base)
+            for cycle in enumerate_cycles(by_pair, self.registry.tokens, only_pairs=pairs)
+            if (base := self._prefilter(cycle, book, block)) is not None
+        ]
+        jobs = []
+        for cycle, base in sizeable:
+            lo, hi = self._size_bounds(cycle, book)
+            base["size_bounds"] = (lo, hi)
+            jobs.append((cycle, lo, hi))
+        trades = optimise_sizes(jobs, self.quoter, self.premium_bps, block=block)  # one batch for all
         candidates = [
             c
-            for cycle in enumerate_cycles(by_pair, self.registry.tokens, only_pairs=pairs)
-            if (c := self._assess(cycle, block, book)) is not None
+            for (cycle, base), trade in zip(sizeable, trades, strict=True)
+            if (c := self._cost(cycle, base, trade, block, book)) is not None
         ]
         candidates.sort(key=lambda c: c.expected_net_usd, reverse=True)
         busy = set().union(*self.in_flight.values()) if self.in_flight else set()
@@ -375,8 +386,12 @@ class Engine:
         )
         return (r1 * r2 - 1) * 10_000
 
-    def _assess(self, cycle: Cycle, block: int, book: PriceBook) -> Candidate | None:
-        """Filter, size and cost a cycle. Records the outcome if it is rejected; returns a Candidate otherwise."""
+    def _size_bounds(self, cycle: Cycle, book: PriceBook) -> tuple[int, int]:
+        lo = book.usd_to_token(self.settings.min_borrow_usd, cycle.borrow) or 1
+        return lo, book.usd_to_token(self.settings.borrow_cap_usd, cycle.borrow) or lo
+
+    def _prefilter(self, cycle: Cycle, book: PriceBook, block: int) -> dict[str, Any] | None:
+        """Checks that need no quote. Records a rejection, or returns the opportunity's base row."""
         s = self.settings
         gap_bps = self._gap_bps(cycle)
         edge = marginal_edge(cycle, self.adapters, self.premium_bps)
@@ -418,18 +433,25 @@ class Engine:
                 )
                 return None
         self._quiet.pop(cycle.id, None)
+        return base
 
-        # ---- size
-        lo = book.usd_to_token(s.min_borrow_usd, cycle.borrow) or 1
-        hi = book.usd_to_token(s.borrow_cap_usd, cycle.borrow) or lo
-        trade = optimise_size(cycle, self.quoter, lo, hi, self.premium_bps, block=block)
+    def _cost(
+        self, cycle: Cycle, base: dict[str, Any], trade: SizedTrade, block: int, book: PriceBook
+    ) -> Candidate | None:
+        """Cost a sized trade. Records a rejection, or returns a Candidate."""
+        s = self.settings
+        lo, hi = base.pop("size_bounds")
         base.update(amount=trade.amount, gross_profit=trade.gross_profit, premium=trade.premium)
         if trade.gross_profit <= 0:
+            d = cycle.borrow.decimals
             self.store.add_opportunity(
                 **base,
                 status=S.REJECTED,
                 reason=S.BELOW_MIN_PROFIT,
-                detail="no size is profitable after price impact, pool fees and flash premium",
+                detail=(
+                    f"no size from {lo / 10**d:.6g} to {hi / 10**d:.6g} {cycle.borrow.symbol} is profitable "
+                    "after price impact, pool fees and flash premium"
+                ),
             )
             return None
 
@@ -602,7 +624,7 @@ class Engine:
         l1 = self._l1_fees.get(calldata)
         if l1 is None:
             l1 = self._l1_fees[calldata] = l1_fee_wei(
-                self.chain, self.l1_oracle, calldata, self.settings.fallback_l1_fee_wei
+                self.chain, self.l1_oracle, calldata, self.settings.fallback_l1_fee_wei, block
             )
         return GasCost(gas_units, self._base_fee + self.settings.priority_fee_wei, l1)
 

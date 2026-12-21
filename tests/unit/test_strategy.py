@@ -11,7 +11,7 @@ from arbbot.dexes.uniswap_v2 import UniswapV2Adapter, v2_amount_out
 from arbbot.registry import DexConfig
 from arbbot.strategy.costs import GasCost, PriceBook, net_profit
 from arbbot.strategy.cycles import Cycle, enumerate_cycles, group_by_pair, marginal_edge
-from arbbot.strategy.sizing import Quoter, flash_premium, optimise_size
+from arbbot.strategy.sizing import QUOTES_PER_CALL, Quoter, flash_premium, optimise_size, optimise_sizes
 from arbbot.tokens import Token, TokenRegistry
 
 WETH = Token("0x4200000000000000000000000000000000000006", "WETH", 18)
@@ -123,6 +123,58 @@ def test_optimiser_random_markets_never_worse_than_dense_grid() -> None:
         trade = optimise_size(cycle, Quoter(None, ad), lo, hi, PREMIUM)  # type: ignore[arg-type]
         best = brute_force_best(cycle, lo, hi, n=4_000)
         assert trade.gross_profit >= best * 0.9999 - 1, (price, depth_a, depth_b, gap, trade, best)
+
+
+class _CountingQuoter(Quoter):
+    """Prices every pool as if it needed an on-chain quote, so round trips can be counted."""
+
+    def __init__(self, ad: dict[str, UniswapV2Adapter]) -> None:
+        super().__init__(None, ad)  # type: ignore[arg-type]
+        self.round_trips = 0
+
+    def quote_many(self, requests, block="latest"):  # type: ignore[no-untyped-def]
+        self.round_trips += 1
+        return super().quote_many(requests, block)
+
+
+def test_all_cycles_are_sized_together_with_the_same_results() -> None:
+    """A price move makes many cycles worth sizing at once. One at a time, that took 2-28 s on Base."""
+    ad, rng = adapters(), random.Random(7)
+    jobs = []
+    for k in range(12):
+        cheap, rich = gap_pools(rng.uniform(0.002, 0.05))
+        cycle = Cycle(USDC, WETH, cheap, rich) if k % 2 else Cycle(WETH, USDC, rich, cheap)
+        lo, hi = (10**6, 250_000 * 10**6) if k % 2 else (10**15, 80 * 10**18)
+        jobs.append((cycle, lo, hi))
+    one_by_one = [optimise_size(c, Quoter(None, ad), lo, hi, PREMIUM) for c, lo, hi in jobs]  # type: ignore[arg-type]
+    quoter = _CountingQuoter(ad)
+    together = optimise_sizes(jobs, quoter, PREMIUM)
+    assert together == one_by_one
+    assert quoter.round_trips <= 2 * 8, "at most one batch per leg and round, however many cycles"
+
+
+def test_quotes_are_split_when_an_endpoint_caps_eth_call_gas() -> None:
+    """Public RPCs cap eth_call gas; a big batch of deep V3 quotes went over it."""
+    from web3.exceptions import Web3RPCError
+
+    calls_seen: list[int] = []
+
+    class CappedChain:
+        def multicall(self, calls, block="latest"):  # type: ignore[no-untyped-def]
+            calls_seen.append(len(calls))
+            if len(calls) > 20:
+                raise Web3RPCError(
+                    "{'code': -32000, 'message': 'out of gas: gas required exceeds allowance'}"
+                )
+            return [(True, 7)] * len(calls)
+
+    q = Quoter(CappedChain(), {})  # type: ignore[arg-type]
+    out = q._quote_chunk([object()] * QUOTES_PER_CALL, "latest")  # type: ignore[list-item]
+    assert out == [(True, 7)] * QUOTES_PER_CALL
+    assert (
+        max(n for n in calls_seen if n <= 20) <= 20
+        and sum(n for n in calls_seen if n <= 20) == QUOTES_PER_CALL
+    )
 
 
 def test_no_size_is_profitable_without_edge() -> None:
