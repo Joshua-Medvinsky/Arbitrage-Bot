@@ -1,0 +1,12 @@
+name: profitable_v2_v2
+description: |
+  Same WETH/USDC pair on two independent Uniswap-V2-style DEXes with a ~2% price gap.
+  The bot must find it, flash-borrow, execute, and realise exactly the predicted profit.
+ticks: 3
+pools:
+  - {dex: SushiV2, pair: [WETH, USDC], amounts: [1000, 3000000]}   # 3000 USDC/WETH
+  - {dex: UniV2B,  pair: [WETH, USDC], amounts: [1000, 2940000]}   # 2940 USDC/WETH
+expect:
+  min_executed: 1
+  max_reverted: 0
+  detected_within_blocks: 1

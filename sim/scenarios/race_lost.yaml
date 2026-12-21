@@ -1,0 +1,17 @@
+name: race_lost
+description: |
+  A whale dump opens a gap; the bot detects and sends its arb, but a competitor paying a higher priority fee
+  closes the gap first in the same block. The bot's transaction must revert (cost: gas only) and be recorded.
+ticks: 4
+pools:
+  - {dex: SushiV2, pair: [WETH, USDC], amounts: [1000, 3000000]}
+  - {dex: UniV2B,  pair: [WETH, USDC], amounts: [1000, 3000000]}
+actions:
+  - {tick: 1, phase: before, type: swap, actor: whale, dex: SushiV2, token_in: WETH, token_out: USDC, amount: 40}
+  - {tick: 1, phase: after_engine, type: swap, actor: competitor, dex: SushiV2, token_in: USDC, token_out: WETH, amount: 115000, priority_fee_gwei: 2}
+expect:
+  max_executed: 0
+  min_reverted: 1
+  bot_token_deltas_zero: true
+  # Either guard may fire first: the per-step floor (router) or the cycle-level minProfit (executor).
+  revert_reason_any_of: [InsufficientProfit, StepOutputTooLow, INSUFFICIENT_OUTPUT_AMOUNT]

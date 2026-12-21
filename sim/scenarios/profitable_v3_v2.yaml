@@ -1,0 +1,18 @@
+name: profitable_v3_v2
+description: |
+  Gap between a Uniswap V3 pool (concentrated liquidity, quoted with the real QuoterV2) and a V2 pool.
+ticks: 3
+pools:
+  - dex: UniswapV3
+    pair: [WETH, USDC]
+    fee: 3000
+    price: 3000
+    positions:
+      - {amounts: [500, 1500000]}                 # full range
+      - {amounts: [200, 600000], range_pct: 5}    # concentrated +-5%
+  - {dex: UniV2B, pair: [WETH, USDC], amounts: [1000, 2940000]}
+expect:
+  min_executed: 1
+  max_reverted: 0
+  executed_route_contains: UniswapV3
+  detected_within_blocks: 1

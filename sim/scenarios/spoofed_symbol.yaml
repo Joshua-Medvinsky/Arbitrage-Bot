@@ -1,0 +1,18 @@
+name: spoofed_symbol
+description: |
+  A fake token whose symbol() is "USDC" is paired with WETH on both V2 DEXes at a huge fake price gap,
+  while the real WETH/USDC pools agree. Tokens are keyed by address, so the fake pools are seen but ignored
+  and nothing is traded.
+ticks: 3
+extra_tokens:
+  - {id: FAKE_USDC, name: "USD Coin", symbol: USDC, decimals: 6}
+pools:
+  - {dex: SushiV2, pair: [WETH, USDC], amounts: [1000, 3000000]}
+  - {dex: UniV2B,  pair: [WETH, USDC], amounts: [1000, 3000000]}
+  - {dex: SushiV2, pair: [WETH, FAKE_USDC], amounts: [100, 300000]}   # "3000"
+  - {dex: UniV2B,  pair: [WETH, FAKE_USDC], amounts: [100, 600000]}   # "6000"
+expect:
+  max_executed: 0
+  bot_txs_sent: 0
+  fake_pools_ignored: 2
+  no_opportunity_touches_fake_pools: true

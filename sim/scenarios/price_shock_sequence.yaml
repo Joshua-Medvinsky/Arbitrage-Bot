@@ -1,0 +1,26 @@
+name: price_shock_sequence
+description: |
+  A sequence of whale trades on different venues and pairs over several blocks opens and closes gaps.
+  Every profitable window is taken or rejected with a reason; DB PnL must equal on-chain PnL exactly.
+ticks: 9
+pools:
+  - {dex: SushiV2, pair: [WETH, USDC], amounts: [1000, 3000000]}
+  - {dex: UniV2B,  pair: [WETH, USDC], amounts: [800, 2400000]}
+  - dex: UniswapV3
+    pair: [WETH, USDC]
+    fee: 500
+    price: 3000
+    positions:
+      - {amounts: [400, 1200000]}
+      - {amounts: [150, 450000], range_pct: 3}
+  - {dex: SushiV2, pair: [WETH, DAI], amounts: [600, 1800000]}
+  - {dex: UniV2B,  pair: [WETH, DAI], amounts: [600, 1800000]}
+actions:
+  - {tick: 1, type: swap, actor: whale, dex: SushiV2,   token_in: WETH, token_out: USDC, amount: 30}
+  - {tick: 3, type: swap, actor: whale, dex: UniV2B,    token_in: USDC, token_out: WETH, amount: 120000}
+  - {tick: 4, type: swap, actor: whale, dex: UniswapV3, token_in: WETH, token_out: USDC, amount: 25, fee: 500}
+  - {tick: 6, type: swap, actor: whale, dex: UniV2B,    token_in: WETH, token_out: DAI,  amount: 20}
+  - {tick: 7, type: swap, actor: whale, dex: SushiV2,   token_in: DAI,  token_out: WETH, amount: 50000}
+expect:
+  min_executed: 3
+  max_reverted: 0
