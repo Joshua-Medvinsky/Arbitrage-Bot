@@ -7,6 +7,7 @@ import logging
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 from arbbot.config import REPO_ROOT, load_settings
 
@@ -163,9 +164,33 @@ def cmd_scan_once(a: argparse.Namespace) -> int:
     return cmd_paper(a)
 
 
+def _executor_problem(engine: Any, executor: str) -> str | None:
+    """Why this executor cannot be used by this signer, or None. Otherwise every trade would just revert."""
+    from arbbot.abis import executor_abi
+
+    chain, signer = engine.chain, engine.ctx.sender.address
+    if not chain.has_code(executor):
+        return f"no contract at {executor} on this chain"
+    try:
+        pool, owner, operator = (
+            chain.call(executor, executor_abi(), f) for f in ("AAVE_POOL", "owner", "operator")
+        )
+    except Exception:
+        return f"the contract at {executor} is not an ArbExecutor"
+    if pool.lower() != engine.registry.flash_lender.lower():
+        return f"ArbExecutor borrows from {pool}, but the registry says {engine.registry.flash_lender}"
+    if signer.lower() not in (owner.lower(), operator.lower()):
+        return (
+            f"signer {signer} is neither the owner ({owner}) nor the operator ({operator}) of the ArbExecutor"
+        )
+    return None
+
+
 def cmd_run(a: argparse.Namespace) -> int:
     """Follow a chain with signing enabled. The sender refuses anything but a loopback chain-31337 anvil
     unless ARBBOT_MODE=live and ARBBOT_LIVE=<opt-in phrase> are both set."""
+    from web3 import Web3
+
     from arbbot.execution.sender import SendGuardError
     from arbbot.registry import load_registry
 
@@ -187,6 +212,9 @@ def cmd_run(a: argparse.Namespace) -> int:
             file=sys.stderr,
         )
         return 2
+    if not Web3.is_address(executor):
+        print(f"not an address: --executor {executor!r}", file=sys.stderr)
+        return 2
     mode = "live" if settings.mode == "live" else "fork" if reg.network == "base" else "scenario"
     try:
         engine, _ = _engine_for(
@@ -198,6 +226,9 @@ def cmd_run(a: argparse.Namespace) -> int:
             executor,
             registry,
         )
+        if problem := _executor_problem(engine, executor):
+            print(f"refused: {problem}", file=sys.stderr)
+            return 2
         engine.run(duration_s=a.duration)
     except SendGuardError as exc:  # refused at start-up, or a cap / kill switch tripped while running
         print(f"refused: {exc}", file=sys.stderr)

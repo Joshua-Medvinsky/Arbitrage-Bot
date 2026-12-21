@@ -86,7 +86,7 @@ class Engine:
         self.in_flight: dict[str, set[str]] = {}  # tx hash -> pool keys
         self._dirty: set[tuple[str, str]] = set()  # pairs that still need a (re-)evaluation
         self._seen_logs: dict[tuple[str, int], int] = {}  # (tx, log index) -> block, over the overlap window
-        self._seen_logs_primed = False
+        self._logs_from = 0  # older events are already part of the state every pool was evaluated with
         self._market_block = 0  # block of the last discovery
         self.executor_contract = ctx.chain.w3.eth.contract(
             address=checksum(ctx.executor or "0x0000000000000000000000000000000000000001"), abi=executor_abi()
@@ -256,9 +256,11 @@ class Engine:
     def _touched(self, from_block: int, to_block: int) -> set[str]:
         if not self.pools:
             return set()
-        overlap_from = max(0, from_block - self.settings.log_overlap_blocks)
+        # Never before our own first block: on a fork that would send every query to the upstream RPC.
+        overlap_from = max(self._logs_from, from_block - self.settings.log_overlap_blocks)
         if to_block - overlap_from + 1 > self.settings.max_log_range:
             self._seen_logs.clear()
+            self._logs_from = to_block + 1
             return set(self.pools)  # after a stall: state is re-read anyway, so skip the log query
         topics = sorted({t for a in self.adapters.values() for t in a.change_topics()})
         logs = self.chain.w3.eth.get_logs(
@@ -272,12 +274,9 @@ class Engine:
         touched = set()
         for lg in logs:
             key = (bytes(lg["transactionHash"]).hex(), int(lg["logIndex"]))
-            # Older logs count only if an earlier answer left them out. The first query has nothing to compare
-            # with, and what came before it is already in the state read at bootstrap.
-            if key not in self._seen_logs and (lg["blockNumber"] >= from_block or self._seen_logs_primed):
+            if key not in self._seen_logs:  # new, or left out of an earlier answer
                 touched.add(lg["address"].lower())
             self._seen_logs[key] = int(lg["blockNumber"])
-        self._seen_logs_primed = True
         self._seen_logs = {
             k: b for k, b in self._seen_logs.items() if b >= to_block - 2 * self.settings.log_overlap_blocks
         }
@@ -288,6 +287,7 @@ class Engine:
         if self.last_block is not None and block <= self.last_block:
             return
         if self.last_block is None:
+            self._logs_from = block + 1
             self.bootstrap(block)  # first: receipts left pending by an earlier run need pool prices
             self.reconcile(block)
             touched = set(self.pools)

@@ -203,8 +203,8 @@ MUTATIONS = [
         "late_logs_ignored",
         "engine.py: events a lagging node left out are never looked at",
         "bot/arbbot/engine.py",
-        "or self._seen_logs_primed)",
-        "or False)",
+        "if key not in self._seen_logs:",
+        'if key not in self._seen_logs and lg["blockNumber"] >= from_block:',
         ((*PY, "tests/integration/test_operations.py", "-k", "served_late"),),
     ),
     Mutation(

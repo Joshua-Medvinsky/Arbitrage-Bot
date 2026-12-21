@@ -123,6 +123,14 @@ def test_run_refuses_to_start_half_configured(market: tuple[SimEnv, Path], tmp_p
         ({"ARBBOT_RPC_URL": env.node.url}, "ARBBOT_PRIVATE_KEY is required", 2),
         ({"ARBBOT_PRIVATE_KEY": env.keys["bot"]}, "needs an explicit endpoint", 2),
         (base, "needs a deployed ArbExecutor", 2),
+        ({**base, "ARBBOT_EXECUTOR_ADDRESS": "0x123"}, "not an address", 2),
+        ({**base, "ARBBOT_EXECUTOR_ADDRESS": "0x" + "ab" * 20}, "no contract at", 2),
+        ({**base, "ARBBOT_EXECUTOR_ADDRESS": env.weth}, "is not an ArbExecutor", 2),
+        (
+            {**base, "ARBBOT_EXECUTOR_ADDRESS": env.executor, "ARBBOT_PRIVATE_KEY": env.keys["whale"]},
+            "neither the owner",
+            2,
+        ),
     ]
     for extra, message, code in cases:
         r = subprocess.run(

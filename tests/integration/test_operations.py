@@ -435,6 +435,27 @@ def test_a_log_the_fleet_served_late_is_still_seen(
     assert len(engine.store.opportunities()) == rows
 
 
+def test_log_queries_never_reach_behind_the_first_block(
+    env: SimEnv, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """On an anvil fork, a query that reaches behind the fork block is forwarded to the upstream RPC on every
+    poll. Upstream rate-limits it, and the bot was stuck."""
+    start, asked = env.w3.eth.block_number, []
+
+    def spy(forward: Any, method: str, params: Any) -> Any:
+        if method == "eth_getLogs":
+            asked.append(int(params[0]["fromBlock"], 16))
+        return forward()
+
+    engine = make_engine(env, tmp_path / "a.sqlite", log_overlap_blocks=5)
+    patch_rpc(monkeypatch, spy)
+    engine.on_block(start)
+    for _ in range(12):
+        engine.on_block(env.node.mine())
+    assert min(asked) == start + 1
+    assert asked[-1] == start + 12 - 5, "later queries overlap by the configured amount"
+
+
 def test_a_reverted_trade_is_looked_at_again(env: SimEnv, tmp_path: Path) -> None:
     """After a revert the gap can still be open while no pool emits an event to say so."""
     engine = make_engine(env, tmp_path / "a.sqlite", gas_limit_multiplier=0.5)  # first try runs out of gas
