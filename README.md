@@ -10,7 +10,7 @@ The bot:
 
 > **Status: simulation only.** Every transaction in this repo is sent to a local anvil chain, either hermetic or a fork of Base. Against real Base it only reads. It has never traded real funds.
 >
-> The tests prove the bot is **correct**: it predicts profit to the base unit, rejects what it should and cannot be drained. They do **not** prove it would be **profitable**. In read-only runs against live Base it found no profitable opportunity. See [Known limitations](#known-limitations).
+> The tests prove the bot is **correct**: it predicts profit to the base unit, rejects what it should and cannot be drained. They do **not** show it would be **profitable**: a backtest against a day of real Base arbitrage says it would not be ([docs/BACKTEST.md](docs/BACKTEST.md)).
 
 ```
              ┌───────────────────────── bot/arbbot ─────────────────────────┐
@@ -124,7 +124,12 @@ docs/             ARCHITECTURE, TESTING, SAFETY, AUDIT (of the old code), DECISI
 
 ## Known limitations
 
-- **No evidence of profitability.** Paper runs against live Base end with zero `would_execute`. The latest 150 s run covered 750 blocks and recorded 601 rejected opportunities, each with its reason. Simple two-pool gaps on Base's main pools appear to be closed within the block by faster bots. Competing would need lower latency (own node, Flashblocks, private submission), more venues and multi-hop routes. That is new work with unknown results. [docs/SAFETY.md §6](docs/SAFETY.md#6-what-going-live-would-take) lists what going live would take.
+- **It would not make money as built.** [docs/BACKTEST.md](docs/BACKTEST.md) replays a day of real Base arbitrage:
+  - On exact historical state the engine found every real arbitrage within its scope worth more than $0.40, and realised exactly its prediction through the real Aave pool.
+  - The $289/day available on its pools is almost all same-block backrunning, won by bots paying up to 272 gwei.
+  - Matching those bids with a 5 bps flash loan and about 485k gas would have kept **$0.56 per day**.
+  - Paper runs against live Base found nothing profitable, which is what that rate predicts.
+- **Slow on busy blocks.** Sizing every candidate still takes seconds (20 s for a whole-market evaluation on one busy historical block) because Uniswap V3 quotes go through QuoterV2 on the RPC. Gaps a poller can see last 0.2–2 s. Local V3 math would fix this.
 - **Two-leg cycles only.** Aave is the only flash-loan source. Aerodrome Slipstream and Uniswap V4 are not supported.
 - **Aerodrome is tested only on the fork.** The hermetic chain has Uniswap V2 ×2 and V3.
 - **Reacts to included blocks.** It does not use Flashblocks preconfirmations.

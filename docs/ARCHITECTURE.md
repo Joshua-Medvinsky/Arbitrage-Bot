@@ -48,7 +48,7 @@ flowchart LR
 5. **Evaluate** each two-leg cycle on a touched pair (borrow A → B on pool X → A on pool Y):
    - An RPC error during evaluation keeps the pair queued for the next block.
    - **Filter.** Compute the fee-aware marginal edge. No edge means `no_edge`. A shallow pool means `liquidity_too_low`. No USD price means `no_price`. These rejections are stored only when they change (DECISIONS D16).
-   - **Size.** `strategy/sizing.py::optimise_size` searches the borrow amount over the **real quote function**: V2/Aerodrome-volatile exact integer math, V3 QuoterV2 via `eth_call`, Aerodrome-stable `getAmountOut`. Profit = `out − amount − ceil(amount × premium)`. The search narrows until its bracket is 1 ppm of the size.
+   - **Size.** `strategy/sizing.py::optimise_sizes` sizes every surviving cycle at once, in lock-step, with one batched quote per leg and round. It searches the borrow amount over the **real quote function**: V2/Aerodrome-volatile exact integer math, V3 QuoterV2 via `eth_call`, Aerodrome-stable `getAmountOut`. Profit = `out − amount − ceil(amount × premium)`. The search narrows until its bracket is 1 ppm of the size.
    - **Cost.** Gas = `gas × (baseFee + priority)` + `getL1Fee(tx bytes)`, converted to the borrowed token through on-chain pool prices. If gross < gas + `min_profit_usd`, the opportunity is `below_min_profit`.
 6. **Execute** the best candidates first, at most one per pool. Weaker routes sharing a pool are recorded as `in_flight`.
    - **Build.** `execution/builder.py` builds typed `Step`s with per-leg `minAmountOut`, and sets `minProfit` = gas cost + `min_profit_usd`.

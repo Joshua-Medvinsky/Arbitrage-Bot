@@ -100,9 +100,9 @@ None of this has been done. In rough order:
 2. **Deploy** to Base Sepolia first. `contracts/script/Deploy.s.sol` refuses every real network without the opt-in phrase. Exercise the live path there with throwaway funds and small caps, then repeat the fork tests against the deployed address.
 3. **Keys:** a dedicated hot wallet holding only gas money, with the key in a KMS/HSM or at least an OS keychain, never in `.env` on a shared machine. Make that wallet the executor's operator, and a separate cold address its owner. The contract supports this split, and the operator test uses it.
 4. **Competitiveness:**
-   - Paper mode found **0 profitable opportunities** in every run against live Base (see `docs/TESTING.md`). Simple two-pool gaps on Base's main pools appear to be closed within the same block by faster bots.
-   - Competing would need lower latency: a paid or self-hosted node, Flashblocks preconfirmations, and private or priority submission. It would also need more venues (Aerodrome Slipstream, Uniswap V4) and multi-hop routes.
-   - All of that is new engineering whose results this repo cannot predict.
+   - The backtest ([docs/BACKTEST.md](BACKTEST.md)) puts this bot at about **$0.56 per day** against a day of real Base arbitrage, even with perfect latency, because winners bid away most of each gap in priority fees.
+   - Competing would need same-block backrunning, a priority-fee strategy, cheaper execution (own capital or a 0-bps lender, direct pool calls) and more venues (Aerodrome Slipstream, PancakeSwap V3, Uniswap V4).
+   - That is new engineering. Nothing in this repository shows it would pay.
 5. **Operations:**
    - Monitoring and alerting on the kill switch.
    - Accounting for gas burned by reverted trades. The `race_lost` scenario shows this cost is real.

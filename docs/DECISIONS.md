@@ -154,3 +154,12 @@ Each entry: context → options → choice → reason. Newest last.
 ## D30. An unreachable network is a failure
 - **Context:** `make e2e-fork` and `make paper` used to exit 0 when no endpoint was healthy, which CI showed as green. On macOS, `make` 3.81 also hid a failed pytest behind a passing `forge test`.
 - **Choice:** both now fail.
+
+## D31. All candidates are sized together
+- **Context:** the historical backtest measured `evaluate()` at 7–28 s on blocks with an open gap, because each cycle's size search made its own 16 round trips. Gaps a block poller can see last 0.2–1.8 s.
+- **Choice:** every cycle that passes the cheap filters is sized in lock-step, sharing one batched quote per leg and round. Batches are split to stay under endpoints' `eth_call` gas caps. Decisions are unchanged (`test_all_cycles_are_sized_together_with_the_same_results`).
+- **Still not enough:** 20 s for a whole-market evaluation on one busy block, because V3 quotes go through QuoterV2. Local V3 math is the next step (docs/BACKTEST.md).
+
+## D32. Minimum borrow of $1
+- **Context:** real arbitrages on Base are often sized at $4–9. The $10 floor rejected them as "no size is profitable".
+- **Choice:** $1, and the rejection reason states the range that was searched.

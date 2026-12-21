@@ -49,7 +49,7 @@ It runs, in order:
   - V3 virtual reserves.
   - Flash premium rounding.
 - **Strategy:**
-  - The size optimiser's profit is within 0.01% of a brute-force search on random markets.
+  - The size optimiser's profit is within 0.01% of a brute-force search on random markets. Sizing all cycles together gives the same results as one at a time, in at most one batch per leg and round.
   - Cycle enumeration.
   - Costs: the L2 gas, L1 fee and premium terms, and their signs.
   - The price book.
@@ -108,23 +108,23 @@ Then each scenario's own expectations are checked:
 ```
 [profitable_v2_v2]
   SUCCESS  detected@block 31  route: WETH->USDC on SushiV2 0.30% | USDC->WETH on UniV2B 0.30%
-           size 3.416019 WETH | predicted 0.023480 | simulated 0.023480 | realized 0.023480 WETH | gas 354176 | net $70.33 | tx 0x37bf949001…
+           size 3.416019 WETH | predicted 0.023480 | simulated 0.023480 | realized 0.023480 WETH | gas 359344 | net $70.33 | tx 0xe47f9be0f5…
 [profitable_v3_v2]
   SUCCESS  detected@block 38  route: WETH->USDC on UniswapV3 0.30% | USDC->WETH on UniV2B 0.30%
-           size 6.028945 WETH | predicted 0.041442 | simulated 0.041442 | realized 0.041442 WETH | gas 344826 | net $124.22 | tx 0x5ee69d3406…
+           size 6.028945 WETH | predicted 0.041442 | simulated 0.041442 | realized 0.041442 WETH | gas 350092 | net $124.22 | tx 0xb10f676f88…
 [gap_below_costs]
   opportunities: 2  rejected by reason: {'below_min_profit': 2}   bot txs: 0
 [thin_liquidity]
   SUCCESS  detected@block 43  route: DAI->WETH on UniV2B 0.30% | WETH->DAI on SushiV2 0.30%
-           size 346.319771 DAI | predicted 26.546190 | simulated 26.546190 | realized 26.546190 DAI | gas 355482 | net $26.44 | tx 0xa60b54447b…
+           size 346.319771 DAI | predicted 26.546190 | simulated 26.546190 | realized 26.546190 DAI | gas 360650 | net $26.44 | tx 0x7dedce99e7…
   opportunities: 6  rejected by reason: {'no_edge': 2, 'in_flight': 1, 'liquidity_too_low': 2}
 [race_lost]
   REVERTED detected@block 37  route: USDC->WETH on SushiV2 0.30% | WETH->USDC on UniV2B 0.30%
-           size 51939.191565 USDC | predicted 1899.906917 | simulated 1899.906917 | realized 0.000000 USDC | gas 120434 | net $-0.03 | tx 0xacc90548df…
+           size 51939.191565 USDC | predicted 1899.906917 | simulated 1899.906917 | realized 0.000000 USDC | gas 123811 | net $-0.03 | tx 0x41749e40f9…
            error: reverted on-chain: Error('UniswapV2Router: INSUFFICIENT_OUTPUT_AMOUNT')
 [price_shock_sequence]  7 trades, all SUCCESS; 3 had an earlier same-block tx move the pools (realised > predicted), e.g.
   SUCCESS  detected@block 70  route: WETH->USDC on UniswapV3 0.05% | USDC->WETH on SushiV2 0.30%
-           size 24.843002 WETH | predicted 0.693349 | simulated 0.693349 | realized 0.693349 WETH | gas 317589 | net $2079.95 | tx 0x900d5acf3c…
+           size 24.843002 WETH | predicted 0.693349 | simulated 0.693349 | realized 0.693349 WETH | gas 322836 | net $2079.95 | tx 0xb40ff9a3a8…
   opportunities: 38  rejected by reason: {'no_edge': 14, 'in_flight': 17}
 [malicious_flashloan]
   attack foreign_flashloan: REVERTED (UnauthorizedInitiator(0x057ef64e…))
@@ -176,6 +176,7 @@ The script prints the "killed by" list itself.
    - `test_doctor_passes_on_fork`: every address in `registry/base.json` has code and the right identity (factory↔router wiring, `WETH()`, token `symbol()`/`decimals()`, Aave reserves and `FLASHLOAN_PREMIUM_TOTAL`).
    - `test_quote_accuracy_against_onchain_and_real_swaps`: every liquid WETH/USDC, WETH/cbBTC and WETH/cbETH pool the engine discovers on Uniswap V3 (every enabled fee tier), Aerodrome (volatile and stable), Uniswap V2 and SushiV2, selling WETH. For 0.01, 1 and 0.123… WETH, the adapter quote must equal both the protocol's own quote (QuoterV2, `getAmountsOut`, `pool.getAmountOut`) and the output of a real swap through the real router (snapshot/revert), exactly.
    - `test_induced_arbitrage_with_real_aave_and_routers`: a whale dumps WETH on one venue, the engine finds the gap, deploys `ArbExecutor` against the **real** Aave pool, and executes through the real routers. Realised == simulated == predicted, net > 0.
+   - `test_takes_a_real_gap_on_untouched_historical_state`: Base exactly as it was at the end of block 73,061,495, where the backtest found a gap still open. No whale, no setup. The bot must find the gap, borrow from the real Aave pool and realise exactly its prediction (docs/BACKTEST.md).
    - `test_sender_never_signs_for_real_base`
 3. `FOUNDRY_PROFILE=fork forge test` in `contracts/` (`contracts/test/fork/BaseFork.t.sol`):
    - The legacy 8-field `ExactInputSingleParams` reverts on SwapRouter02 (the old contract's bug, reproduced).
@@ -197,6 +198,10 @@ The script prints the "killed by" list itself.
 **Expected result: nothing profitable.** No threshold is tuned to manufacture opportunities.
 
 The target wraps the run in `caffeinate -is` on macOS. Idle sleep suspends the process, and a suspended run misses minutes of blocks and fails the liveness assertions. `make e2e-fork` is wrapped the same way.
+
+## 4. Backtest against real arbitrage
+
+`docs/BACKTEST.md` replays a day of real Base arbitrage on exact historical state. It shows the engine detects and executes correctly, and also that it would keep about $0.56 a day.
 
 ## Results
 
