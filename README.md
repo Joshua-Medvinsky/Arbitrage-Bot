@@ -1,424 +1,137 @@
-# Arbitrage Bot for Base Network
+# Arbitrage-Bot
 
-## Overview
+A flash-loan arbitrage bot for **Base**, verified end to end **in simulation**.
 
-A sophisticated arbitrage bot designed for the Base network that monitors Uniswap V3, SushiSwap, Aerodrome, and Balancer V2 DEXes for profitable trading opportunities. The bot features comprehensive safety checks, real-time execution capabilities, and fallback mechanisms for token handling.
+The bot:
+- Watches Uniswap V2-style DEXes (Uniswap V2, SushiSwap V2), Uniswap V3 and Aerodrome.
+- Finds two-pool price gaps.
+- Sizes each trade against real quotes, and costs it with L2 gas, Base's L1 data fee and the Aave flash-loan premium.
+- Executes through an on-chain `ArbExecutor` that borrows from Aave V3 and reverts unless it ends with at least `minProfit`. The bot's key can only trade; profit goes to a separate owner.
 
-<img width="1918" height="1078" alt="image" src="https://github.com/user-attachments/assets/c497562b-9e07-4770-a7c9-4deb99b48713" />
+> **Status: simulation only.** Every transaction in this repo is sent to a local anvil chain, either hermetic or a fork of Base. Against real Base it only reads. It has never traded real funds.
+>
+> The tests prove the bot is **correct**: it predicts profit to the base unit, rejects what it should and cannot be drained. They do **not** show it would be **profitable**: a backtest against a day of real Base arbitrage says it would not be ([docs/BACKTEST.md](docs/BACKTEST.md)).
 
-## Features
-
-### 🔍 **Multi-DEX Monitoring**
-- **Uniswap V3**: Monitors all pools with real-time price data
-- **SushiSwap**: Scans factory pairs for arbitrage opportunities  
-- **Aerodrome**: Tracks concentrated liquidity pools
-- Real-time price comparison across all three DEXes
-
-### 🛡️ **Safety & Risk Management**
-- **Safe Mode**: Restricts trading to small amounts ($5) and safe tokens
-- **Position Size Limits**: Configurable position sizes (default: $5 for testing)
-- **Profit Range Validation**: 1-20% profit thresholds for realistic opportunities
-- **Liquidity Requirements**: Minimum $100k liquidity for safe execution
-- **Token Validation**: Prevents invalid swaps (e.g., WETH-to-WETH)
-- **Fallback Logic**: Handles inaccessible tokens gracefully
-
-### ⚡ **Real-Time Execution**
-- **Live Trading Mode**: Execute real transactions on Base network
-- **Simulation Mode**: Safe testing without sending transactions
-- **Token Approvals**: Automatic ERC20 approvals for DEX routers
-- **Gas Optimization**: Base network optimized gas settings
-- **Transaction Monitoring**: Real-time transaction status tracking
-
-### 🔧 **Advanced Features**
-- **Flash Loan Support**: Calculates flash loan arbitrage opportunities
-- **MEV Protection**: Accounts for MEV bot costs in profit calculations
-- **Slippage Protection**: Configurable slippage limits (default: 1%)
-- **Error Handling**: Comprehensive error recovery and logging
-- **Balance Checking**: Validates wallet balances before execution
-
-## Configuration
-
-### Environment Variables
-Create a `.env` file with the following variables:
-
-```env
-# Web3 Provider
-WEB3_PROVIDER=https://mainnet.base.org
-
-# API Keys
-UNISWAP_API_KEY=your_uniswap_api_key
-UNISWAP_V3_SUBGRAPH=https://api.thegraph.com/subgraphs/name/uniswap/uniswap-v3
-AERODROME_SUBGRAPH=https://api.thegraph.com/subgraphs/name/aerodrome-finance/exchange-v2
-
-# Contract Addresses
-SUSHI_FACTORY_ADDRESS=0x6B3595068778DD592e39A122f4f5a5cF09C90fE2
-
-# Wallet (for live trading)
-PRIVATE_KEY=your_private_key_here
+```
+             ┌───────────────────────── bot/arbbot ─────────────────────────┐
+ Base / fork │ engine: get_logs(touched pools) → Multicall3 refresh          │
+ / anvil ───▶│   → cycles → size (real quotes) → costs (L2 + L1 + premium)   │──▶ SQLite ──▶ api.py ──▶ React dashboard
+             │   → simulate (eth_call) → guarded send (anvil 31337 only)     │    (read-only REST + WS)  (browser / Tauri v2)
+             └──────────────────────────────┬───────────────────────────────┘
+                                            ▼
+                           ArbExecutor.sol ──flashLoanSimple──▶ Aave V3 ──▶ DEX routers
 ```
 
-### Safety Settings
-```python
-# Safe testing configuration
-POSITION_SIZE_USD = 5          # $5 position size for testing
-MIN_PROFIT_PCT = 1.0          # 1% minimum profit
-MAX_PROFIT_PCT = 20.0         # 20% maximum profit
-MIN_LIQUIDITY_USD = 100000    # $100k minimum liquidity
-SAFE_MODE = True              # Enable safety restrictions
-SIMULATION_MODE = False       # Set to True for simulation only
-```
+More detail: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
-## Usage
+## Quick start
 
-### Installation
-```bash
-# Clone the repository
-git clone <repository-url>
+Requirements: [Foundry](https://getfoundry.sh) 1.5+, [uv](https://docs.astral.sh/uv/), Node 24 and git. No API keys: the fork and paper tiers use free public Base RPCs.
+
+```sh
+# until the pull request is merged, this code is on the `overhaul` branch
+git clone --recurse-submodules --branch overhaul git@github.com:Joshua-Medvinsky/Arbitrage-Bot.git
 cd Arbitrage-Bot
-
-# Install dependencies
-pip install -r requirements.txt
-
-# Set up environment variables
-cp .env.example .env
-# Edit .env with your configuration
+make setup          # submodules, Python env, npm packages, Playwright Chromium, forge build
+make verify         # the full gate: lint, types, forge, pytest, E2E scenarios 1-9, mutations
+make dev            # run a hermetic scenario and open the dashboard at http://127.0.0.1:8765
 ```
 
-### Running the Bot
+## Modes
 
-#### Simulation Mode (Safe Testing)
-```bash
-# Edit config.py to set SIMULATION_MODE = True
-python3 scripts/monitoring/arbitrage_bot.py
+All modes run the same engine code path. `make setup` installs `arbbot` into the project's own environment, so prefix the commands below with `uv run`.
+
+| Mode | Command | Chain | Signs? |
+|---|---|---|---|
+| Scenario (hermetic) | `arbbot scenario <name>` / `arbbot scenario all` | fresh local anvil with real Uniswap bytecode | yes, anvil dev keys, chain 31337 |
+| Fork | `make e2e-fork`, `arbbot fork-smoke` | anvil fork of Base at a pinned block (real Aave, Uniswap and Aerodrome) | yes, on the fork only (31337) |
+| Paper | `make paper`, `arbbot paper --duration 120` | live Base, read-only | **never** |
+| Operator | `arbbot run` ([how](#run-it-like-an-operator)) | any local anvil you point it at | yes, on 31337 only |
+| Live | `arbbot run` with the live opt-in | Base | off by default; never enabled or tested here |
+
+Other commands:
+- `arbbot rpc-probe`: pick a healthy public RPC.
+- `arbbot doctor --network base`: verify every registry address on-chain.
+- `arbbot api`: serve the dashboard over a database.
+
+### Run it like an operator
+
+`arbbot run` follows a chain by itself: it polls, signs, sends and reconciles. Against a local fork of Base (run `make e2e-fork` once first: it fills the cache for this block, and a cold fork is slow on public RPCs):
+
+```sh
+anvil --fork-url https://mainnet.base.org --fork-block-number 73190000 --chain-id 31337   # terminal 1
+
+# terminal 2: anvil's public dev keys. Account 0 is the cold owner, account 1 is the bot's hot key.
+cd contracts && AAVE_POOL=0xA238Dd80C259a72e81d7e4664a9801593F98d1c5 \
+  EXECUTOR_OWNER=0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266 \
+  EXECUTOR_OPERATOR=0x70997970C51812dc3A010C7d01b50e0d17dc79C8 \
+  forge script script/Deploy.s.sol --rpc-url http://127.0.0.1:8545 --broadcast \
+  --private-key 0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80   # prints ArbExecutor 0x...
+cd .. && ARBBOT_PRIVATE_KEY=0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d \
+  uv run arbbot run --rpc http://127.0.0.1:8545 --executor 0x...
 ```
 
-#### Live Trading Mode
-```bash
-# Edit config.py to set:
-# - SIMULATION_MODE = False
-# - EXECUTION_MODE = True
-# - Add your PRIVATE_KEY to .env
-python3 scripts/monitoring/arbitrage_bot.py
+At start it checks that the executor is real, borrows from the right Aave pool and accepts this key. It then takes whatever that block offers and waits for the next gap, so swap a few WETH on one DEX to open one. `tests/e2e/test_operator_run.py` does exactly this on the hermetic market, and `arbbot fork-smoke` does it on the fork in one command.
+
+## Safety model (summary of [docs/SAFETY.md](docs/SAFETY.md))
+
+- **One signer.** `execution/sender.py` is the only code that signs.
+  - By default it signs only for chain id **31337**, only over **loopback** RPCs, and with a constant chain id. Every local chain, the Base fork included, is started with `--chain-id 31337`.
+  - Paper mode has no signer.
+  - Real-network signing needs `ARBBOT_MODE=live` **and** `ARBBOT_LIVE=I_ACCEPT_REAL_FUNDS_RISK`. It is then limited by a per-trade cap ($1,000 by default) and a cumulative-loss kill switch ($25).
+  - Tests cover the refusals, the cap and the kill switch. The live path itself has never been switched on.
+- **The contract.**
+  - Only the owner and its operator (the bot's hot key) can trade. Only the owner can rescue funds or change keys.
+  - The flash-loan callback checks both lender and initiator.
+  - Per-leg `minAmountOut` and a whole-trade `minProfit`.
+  - Exact approvals reset to 0.
+  - Profit is swept to the owner every trade.
+- **Tokens are identified by address**, never by symbol.
+- **Backrun or arbitrage only.** No sandwiching, no front-running.
+
+## Testing
+
+Details: [docs/TESTING.md](docs/TESTING.md).
+
+| Tier | Command | Needs network |
+|---|---|---|
+| Lint + types | `make lint` | no |
+| Contracts + unit + integration | `make test` | no |
+| Hermetic E2E, scenarios 1–9 (9 = API + Playwright) | `make e2e` | no |
+| Mutation check (19 deliberate bugs, each must fail a named test) | `make mutation-check` | no |
+| Everything above, from setup | `make verify` | only to download dependencies |
+| Base fork: doctor, exact quote accuracy on every WETH/USDC, WETH/cbBTC and WETH/cbETH pool, induced arbitrage via real Aave | `make e2e-fork` | public RPC (read) |
+| Paper: follow live Base for 150 s, never sign | `make paper` (`PAPER_S=…`) | public RPC (read) |
+
+Sample hermetic result (scenario 1, two V2 DEXes with a ~2% gap):
+
+```
+SUCCESS  detected@block 31  route: WETH->USDC on SushiV2 0.30% | USDC->WETH on UniV2B 0.30%
+         size 3.416019 WETH | predicted 0.023480 | simulated 0.023480 | realized 0.023480 WETH | gas 354176 | net $70.33
 ```
 
-### Execution Modes
+## Repository layout
 
-1. **Simulation Mode**: 
-   - No real transactions sent
-   - Safe for testing and learning
-   - Shows what trades would be executed
-
-2. **Live Mode**:
-   - Real transactions on Base network
-   - Requires funded wallet
-   - Uses safe position sizes ($5 default)
-
-## Safety Features
-
-### 🛡️ **Built-in Protections**
-- **Position Size Limits**: Maximum $10 for safe testing
-- **Token Restrictions**: Only major tokens (WETH, USDC, etc.)
-- **Profit Validation**: Realistic profit ranges only
-- **Liquidity Checks**: Minimum liquidity requirements
-- **Balance Validation**: Checks wallet balances before execution
-
-### ⚠️ **Risk Warnings**
-- **Educational Purpose**: This bot is for learning and testing
-- **Small Amounts**: Designed for small position sizes
-- **Base Network**: Optimized for Base network conditions
-- **No Guarantees**: Cryptocurrency trading involves risk
-
-## Supported Tokens
-
-### Base Network Tokens
-- **WETH**: 0x4200000000000000000000000000000000000006
-- **USDC**: 0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913
-- **weETH**: 0xd9aa30E1B4c60CAe79FC379ff651abACE84F5AA9
-
-### Fallback Logic
-The bot handles token accessibility issues:
-- Falls back to WETH if specific tokens are inaccessible
-- Prevents invalid swaps (same token to same token)
-- Validates token contracts before execution
-
-## Monitoring & Logging
-
-### Real-Time Output
 ```
-🚀 Real-Time Arbitrage Bot - Safe Testing Mode
-============================================================
-📊 Found 150 Uniswap pools
-📊 Found 89 SushiSwap pools  
-📊 Found 67 Aerodrome pools
-
-🔥 Found 3 executable arbitrage opportunities:
-1. WETH/weETH (FLASH_LOAN)
-   Buy on Uniswap @ 1.000123
-   Sell on SushiSwap @ 1.000456
-   Profit: 0.33%
-   Net Profit: $1.23
+bot/arbbot/       engine, adapters, strategy, execution, store, API, CLI, registry/base.json
+contracts/        ArbExecutor.sol, deploy script, hermetic helpers (src/sim), forge tests (+ test/fork)
+sim/              anvil launcher, deploy (official Uniswap artifacts), YAML scenarios, window oracle, fork helpers
+frontend/         React 19 dashboard, Playwright test, Tauri v2 shell (src-tauri)
+tests/            unit, integration, e2e, fork, paper
+scripts/          mutation_check.py
+docs/             ARCHITECTURE, TESTING, SAFETY, AUDIT (of the old code), DECISIONS, OVERHAUL_PROGRESS
 ```
 
-### Balance Monitoring
-```
-🔍 Checking available tokens for 0x1234...
-   ✅ WETH: 1000000000000000000 wei
-   ✅ USDC: 5000000 wei
-   ❌ weETH: 0 wei
-```
+## Known limitations
 
-## Project Status
-
-### ✅ **Completed Features**
-- [x] Multi-DEX price monitoring
-- [x] Real-time arbitrage detection
-- [x] Safe execution mode with $5 positions
-- [x] Token approval and swap execution
-- [x] Comprehensive error handling
-- [x] Balance validation and fallback logic
-- [x] Flash loan profit calculations
-- [x] MEV protection cost estimation
-
-### 🔄 **Current Status**
-- **Active Development**: Bot is running live with safety features
-- **Base Network Optimized**: Configured for Base network conditions
-- **Safe Testing Mode**: Using small position sizes for validation
-- **Real Execution**: Can execute actual trades (with safety limits)
-
-### 🚧 **Future Enhancements**
-- [ ] Backrun Mode (WIP): We're currently working on an experimental Backrun Mode, which monitors pending transactions (via MEV-Share) and attempts to sandwich them by executing profitable trades after the target transaction. This feature is still under active development and not production-ready yet.
-- [ ] Additional DEX support (PancakeSwap, etc.)
-- [ ] Advanced MEV protection strategies
-- [ ] Automated position sizing based on liquidity
-- [ ] Web dashboard for monitoring
-- [ ] Telegram/Discord notifications
-
-## Disclaimer
-
-⚠️ **IMPORTANT**: This bot is for educational and research purposes only.
-
-- **No Financial Advice**: This is not investment advice
-- **Risk Warning**: Cryptocurrency trading involves substantial risk
-- **Small Amounts**: Designed for small position sizes only
-- **Testing Focus**: Use simulation mode for learning
-- **No Guarantees**: Past performance doesn't guarantee future results
-
-## License
-
-This project is for educational purposes. Use at your own risk.
-
----
-
-**Current Version**: v2.0 - Base Network Optimized with Safety Features
-**Last Updated**: December 2024
-
-## Flash Loan Arbitrage Flow
-
-### 🔄 **Complete Flash Loan Execution Flow**
-
-The bot now supports flash loan arbitrage for enhanced capital efficiency. Here's how the full flow works:
-
-#### **1. Opportunity Detection & Analysis**
-```
-📊 Scanning DEXes → 🔍 Finding price differences → 📈 Calculating flash loan vs regular profit
-```
-
-#### **2. Strategy Selection**
-- **Regular Arbitrage**: Uses your own capital (current $5 position size)
-- **Flash Loan Arbitrage**: Borrows large amounts ($100k) for maximum profit
-
-#### **3. Flash Loan Execution Flow**
-
-**Step 1: Flash Loan Request**
-```python
-# Borrow $100k worth of tokens from Aave
-flash_loan_amount = 100000  # USD
-flash_loan_token = WETH_BASE  # Most liquid token
-flash_loan_function = aave_lending_pool.borrow(
-    flash_loan_token,
-    flash_loan_amount_wei,
-    2,  # Variable interest rate
-    0,  # Referral code
-    wallet_address
-)
-```
-
-**Step 2: Arbitrage Execution**
-```python
-# Execute arbitrage with borrowed funds
-1. Approve borrowed tokens for buy DEX
-2. Buy token on cheaper DEX (e.g., Uniswap)
-3. Approve received tokens for sell DEX  
-4. Sell token on expensive DEX (e.g., SushiSwap)
-5. Receive profit + original borrowed amount
-```
-
-**Step 3: Flash Loan Repayment**
-```python
-# Repay flash loan with fees
-flash_loan_fee = 0.09%  # Aave flash loan fee
-total_repay = borrowed_amount + flash_loan_fee
-repay_function = aave_lending_pool.repay(
-    flash_loan_token,
-    total_repay_amount,
-    2,  # Variable interest rate
-    wallet_address
-)
-```
-
-#### **4. Profit Calculation**
-
-**Regular Arbitrage (Current):**
-- Position Size: $5
-- Profit: ~$0.25 (5% of $5)
-- Capital Required: $5
-
-**Flash Loan Arbitrage (Enhanced):**
-- Position Size: $100,000
-- Profit: ~$500 (0.5% of $100k)
-- Capital Required: $0 (borrowed)
-- Flash Loan Fee: $90 (0.09%)
-- Net Profit: $410
-
-#### **5. Safety & Risk Management**
-
-**Flash Loan Safety Features:**
-- **Minimum Profit Threshold**: $50 minimum profit to use flash loans
-- **Maximum Position Size**: $100k flash loan limit
-- **Fee Calculation**: 0.09% Aave flash loan fee
-- **Gas Optimization**: Base network low gas costs
-- **Error Handling**: Comprehensive failure recovery
-
-**Risk Mitigation:**
-- **Atomic Transactions**: All operations in single transaction
-- **Slippage Protection**: 1% maximum slippage
-- **Liquidity Checks**: Minimum $100k pool liquidity
-- **Token Validation**: Only major tokens (WETH, USDC)
-
-#### **6. Execution Modes**
-
-**Safe Mode (Current):**
-```python
-SAFE_MODE = True
-FLASH_LOAN_ENABLED = False  # Disabled for safety
-# Uses regular arbitrage with $5 positions
-```
-
-**Flash Loan Mode (Advanced):**
-```python
-SAFE_MODE = False
-FLASH_LOAN_ENABLED = True
-# Uses flash loans for $100k positions
-```
-
-#### **7. Real-World Example**
-
-**Scenario**: WETH/weETH arbitrage opportunity
-```
-📊 Price Difference Detected:
-   Uniswap: 1.000123 WETH/weETH
-   SushiSwap: 1.000456 WETH/weETH
-   Profit: 0.33%
-
-🚀 Flash Loan Execution:
-   1. Borrow 40 WETH ($100k) from Aave
-   2. Buy 40 weETH on Uniswap @ 1.000123
-   3. Sell 40 weETH on SushiSwap @ 1.000456
-   4. Receive 40.133 WETH (profit: 0.133 WETH)
-   5. Repay 40 WETH + 0.036 WETH fee to Aave
-   6. Keep 0.097 WETH profit (~$242)
-
-💰 Net Result:
-   Gross Profit: $330
-   Flash Loan Fee: $90
-   Gas Costs: $2
-   Net Profit: $238
-```
-
-#### **8. Technical Implementation**
-
-**Flash Loan Contract Integration:**
-```python
-# Aave V3 Lending Pool (Base Network)
-AAVE_LENDING_POOL = "0xA238Dd80C259a72e81d7e4664a9801593F98d1c5"
-
-# Flash Loan Settings
-FLASH_LOAN_AMOUNT_USD = 100000  # $100k
-FLASH_LOAN_FEE_PCT = 0.0009     # 0.09%
-FLASH_LOAN_MIN_PROFIT_USD = 50  # $50 minimum
-```
-
-**Execution Methods:**
-- `execute_flash_loan_arbitrage()`: Main flash loan execution
-- `execute_flash_loan_operation()`: Flash loan request and repayment
-- `execute_arbitrage_with_flash_loan()`: Arbitrage with borrowed funds
-- `repay_flash_loan()`: Flash loan repayment with fees
-
-#### **9. Monitoring & Logging**
-
-**Flash Loan Execution Logs:**
-```
-🚀 Executing FLASH LOAN arbitrage: WETH/weETH
-   Buy on Uniswap @ 1.000123
-   Sell on SushiSwap @ 1.000456
-   Expected profit: 0.33%
-   Flash loan amount: $100,000
-
-🔐 Initiating flash loan for 40000000000000000000 wei...
-✅ Flash loan requested: 0x1234...
-✅ Flash loan received!
-
-🔄 Executing arbitrage with flash loaned funds...
-✅ Arbitrage with flash loan completed!
-
-💰 Repaying flash loan...
-   Original amount: 40000000000000000000 wei
-   Flash loan fee: 36000000000000000 wei
-   Total to repay: 40036000000000000000 wei
-✅ Flash loan repaid successfully!
-
-✅ Flash loan arbitrage executed successfully!
-```
-
-#### **10. Advantages of Flash Loan Arbitrage**
-
-**Capital Efficiency:**
-- **No Capital Required**: Borrow instead of using own funds
-- **Larger Positions**: $100k vs $5 positions
-- **Higher Profits**: Scale with borrowed amount
-
-**Risk Management:**
-- **Atomic Execution**: All operations in single transaction
-- **No Liquidation Risk**: Flash loans are repaid immediately
-- **Predictable Costs**: Fixed flash loan fees
-
-**Profit Optimization:**
-- **MEV Protection**: Flash loans are harder to front-run
-- **Gas Efficiency**: Single transaction vs multiple
-- **Slippage Reduction**: Larger orders can get better prices
-
----
-
-**Current Status**: Flash loan functionality is implemented and ready for testing. Currently disabled in safe mode for security.
-
-## 📱💻 Desktop & Mobile Apps
-
-Your arbitrage bot can be packaged as both desktop and mobile applications!
-
-### Quick Start for Apps
-
-1. **Install Node.js**: Download from [nodejs.org](https://nodejs.org/) (LTS version for Windows)
-2. **Check Prerequisites**: Run `frontend\check-setup.bat` to verify your setup
-3. **Choose Your Platform**:
-   - **Desktop**: Install Rust from [rustup.rs](https://rustup.rs/), then run `npm run tauri:dev`
-   - **Mobile**: Install Android Studio, then run `npm run mobile:dev`
-
-### Features
-
-- 🖥️ **Desktop App (Tauri)**: Native Windows/macOS/Linux application
-- 📱 **Mobile App (Capacitor)**: Android/iOS app with native device integration
-- 🎨 **Modern UI**: Beautiful React dashboard with real-time charts
-- 🔄 **Real-time Updates**: WebSocket connection to your Python bot
-- 🛡️ **Security**: Simulation mode, safe mode, and secure key handling
-
-See `frontend/DESKTOP_MOBILE_SETUP.md` for detailed instructions.
+- **It would not make money as built.** [docs/BACKTEST.md](docs/BACKTEST.md) replays a day of real Base arbitrage:
+  - On exact historical state the engine found every real arbitrage within its scope worth more than $0.40, and realised exactly its prediction through the real Aave pool.
+  - The $289/day available on its pools is almost all same-block backrunning, won by bots paying up to 272 gwei.
+  - Matching those bids with a 5 bps flash loan and about 485k gas would have kept **$0.56 per day**.
+  - Paper runs against live Base found nothing profitable, which is what that rate predicts.
+- **Slow on busy blocks.** Sizing every candidate still takes seconds (20 s for a whole-market evaluation on one busy historical block) because Uniswap V3 quotes go through QuoterV2 on the RPC. Gaps a poller can see last 0.2–2 s. Local V3 math would fix this.
+- **Two-leg cycles only.** Aave is the only flash-loan source. Aerodrome Slipstream and Uniswap V4 are not supported.
+- **Aerodrome is tested only on the fork.** The hermetic chain has Uniswap V2 ×2 and V3.
+- **Reacts to included blocks.** It does not use Flashblocks preconfirmations.
+- **The Tauri app is not self-contained.** Its sidecar runs `uv run arbbot api` from a checkout (`ARBBOT_HOME`). Its native window was not screenshot-verified; the same page is verified by Playwright in Chromium.
+- **Public RPCs are shared and rate-limited.** A cold-cache fork run can hit an upstream timeout; rerun it, and later runs hit Foundry's RPC cache. Paper mode relies on failover between free endpoints.

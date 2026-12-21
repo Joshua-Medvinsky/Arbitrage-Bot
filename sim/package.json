@@ -1,0 +1,12 @@
+{
+  "name": "arbbot-sim-artifacts",
+  "private": true,
+  "description": "Official compiled Uniswap artifacts deployed into the hermetic local chain. Installed with `npm ci`; never edited.",
+  "dependencies": {
+    "@uniswap/v2-core": "1.0.1",
+    "@uniswap/v2-periphery": "1.1.0-beta.0",
+    "@uniswap/v3-core": "1.0.1",
+    "@uniswap/v3-periphery": "1.4.4",
+    "@uniswap/swap-router-contracts": "1.3.1"
+  }
+}

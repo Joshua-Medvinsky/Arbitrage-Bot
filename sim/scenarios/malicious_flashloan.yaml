@@ -1,0 +1,21 @@
+name: malicious_flashloan
+description: |
+  An attacker tries to drain the executor's idle funds: (a) a flash loan it starts itself naming the executor
+  as receiver with a route through its own router, (b) calling execute() directly, (c) calling the flash-loan
+  callback directly. All three must revert and the executor's balances must not change.
+ticks: 3
+executor_idle: {USDC: 25000, WETH: 5}
+pools:
+  - {dex: SushiV2, pair: [WETH, USDC], amounts: [1000, 3000000]}
+  - {dex: UniV2B,  pair: [WETH, USDC], amounts: [1000, 3000000]}
+actions:
+  - {tick: 1, type: attack, kind: foreign_flashloan, asset: USDC, other: WETH, amount: 20000}
+  - {tick: 1, type: attack, kind: direct_execute, asset: USDC, other: WETH, amount: 20000}
+  - {tick: 1, type: attack, kind: direct_callback, asset: USDC, other: WETH, amount: 20000}
+expect:
+  max_executed: 0
+  attacks_all_revert: true
+  attack_reasons:
+    foreign_flashloan: UnauthorizedInitiator
+    direct_execute: OwnableUnauthorizedAccount
+    direct_callback: UnauthorizedLender

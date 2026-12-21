@@ -1,0 +1,14 @@
+name: gap_below_costs
+description: |
+  A 0.68% gap: it clears both 0.30% pool fees and the 5 bps flash premium at the margin, but the best
+  achievable profit is smaller than the transaction's gas cost, so the bot must not send anything.
+ticks: 3
+base_fee_wei: 100000000
+pools:
+  - {dex: SushiV2, pair: [WETH, USDC], amounts: [200, 600000]}     # 3000
+  - {dex: UniV2B,  pair: [WETH, USDC], amounts: [200, 604100]}     # 3020.5 (~0.68%)
+expect:
+  max_executed: 0
+  bot_txs_sent: 0
+  rejected_reasons_include: [below_min_profit]
+  some_rejection_detail_contains: "gas"

@@ -1,0 +1,37 @@
+{
+  "network": "base",
+  "chain_id": 8453,
+  "x_verified": "2026-12-20 against Base mainnet: code present, symbol()/decimals() match, router.factory()/WETH wiring match, Aave getReservesList() membership for flash_loanable. Re-verify any time with `arbbot doctor`.",
+  "multicall3": "0xcA11bde05977b3631167028862bE2a173976CA11",
+  "gas_price_oracle": "0x420000000000000000000000000000000000000F",
+  "flash_lender": {"kind": "aave_v3", "address": "0xA238Dd80C259a72e81d7e4664a9801593F98d1c5"},
+  "usd_token": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+  "weth": "0x4200000000000000000000000000000000000006",
+  "tokens": [
+    {"symbol": "WETH",   "address": "0x4200000000000000000000000000000000000006", "decimals": 18, "flash_loanable": true},
+    {"symbol": "USDC",   "address": "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", "decimals": 6,  "flash_loanable": true},
+    {"symbol": "cbBTC",  "address": "0xcbB7C0000aB88B473b1f5aFd9ef808440eed33Bf", "decimals": 8,  "flash_loanable": true},
+    {"symbol": "cbETH",  "address": "0x2Ae3F1Ec7F1F5012CFEab0185bfc7aa3cf0DEc22", "decimals": 18, "flash_loanable": true},
+    {"symbol": "wstETH", "address": "0xc1CBa3fCea344f92D9239c08C0568f6F2F0ee452", "decimals": 18, "flash_loanable": true},
+    {"symbol": "weETH",  "address": "0x04C0599Ae5A44757c0af6F9eC3b93da8976c150A", "decimals": 18, "flash_loanable": true},
+    {"symbol": "USDbC",  "address": "0xd9aAEc86B65D86f6A7B5B1b0c42FFA531710b6CA", "decimals": 6,  "flash_loanable": true},
+    {"symbol": "DAI",    "address": "0x50c5725949A6F0c72E6C4a641F24049A917DB0Cb", "decimals": 18, "flash_loanable": false},
+    {"symbol": "AERO",   "address": "0x940181a94A35A4569E4529A3CDfB74e38FD98631", "decimals": 18, "flash_loanable": false}
+  ],
+  "dexes": [
+    {"name": "UniswapV3", "kind": "uniswap_v3",
+     "factory": "0x33128a8fC17869897dcE68Ed026d694621f6FDfD",
+     "router":  "0x2626664c2603336E57B271c5C0b26F421741e481",
+     "quoter":  "0x3d4e44Eb1374240CE5F1B871ab261CD16335B76a",
+     "fee_tiers": [100, 200, 300, 400, 500, 3000, 10000]},
+    {"name": "Aerodrome", "kind": "aerodrome_v2",
+     "factory": "0x420DD381b31aEf6683db6B902084cB0FFECe40Da",
+     "router":  "0xcF77a3Ba9A5CA399B7c97c74d54e5b1Beb874E43"},
+    {"name": "UniswapV2", "kind": "uniswap_v2", "fee_bps": 30,
+     "factory": "0x8909Dc15e40173Ff4699343b6eB8132c65e18eC6",
+     "router":  "0x4752ba5DBc23f44D87826276BF6Fd6b1C372aD24"},
+    {"name": "SushiV2", "kind": "uniswap_v2", "fee_bps": 30,
+     "factory": "0x71524B4f93c58fcbF659783284E38825f0622859",
+     "router":  "0x6BDED42c6DA8FBf0d2bA55B2fa120C5e0c8D7891"}
+  ]
+}

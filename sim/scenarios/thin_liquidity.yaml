@@ -1,0 +1,15 @@
+name: thin_liquidity
+description: |
+  Big gaps against very shallow pools. A $600 pool is below the liquidity floor and is rejected outright;
+  a ~$5k pool is traded at a small optimal size that still nets a profit (never at a loss).
+ticks: 3
+pools:
+  - {dex: SushiV2, pair: [WETH, USDC], amounts: [0.17, 600]}       # ~3530 USDC/WETH, $600 deep
+  - {dex: UniV2B,  pair: [WETH, USDC], amounts: [1000, 3000000]}   # 3000
+  - {dex: SushiV2, pair: [WETH, DAI],  amounts: [1.5, 5250]}       # 3500 DAI/WETH, ~$5k deep
+  - {dex: UniV2B,  pair: [WETH, DAI],  amounts: [1000, 3000000]}   # 3000
+expect:
+  rejected_reasons_include: [liquidity_too_low]
+  max_reverted: 0
+  min_executed: 1
+  max_size_fraction_of_thin_pool: 0.1

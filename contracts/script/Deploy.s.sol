@@ -1,35 +1,38 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.0;
+pragma solidity 0.8.28;
 
-import "forge-std/Script.sol";
-import "../src/FlashLoanReceiver.sol";
+import {Script, console2} from "forge-std/Script.sol";
+import {ArbExecutor} from "../src/ArbExecutor.sol";
 
-contract DeployScript is Script {
-    // Aave V3 Pool address on Base
-    address public constant AAVE_POOL_ADDRESS = 0xA238Dd80C259a72e81d7e4664a9801593F98d1c5;
-    
-    function run() external {
-        uint256 deployerPrivateKey = vm.envUint("PRIVATE_KEY");
-        
-        vm.startBroadcast(deployerPrivateKey);
-        
-        // Deploy FlashLoanReceiver
-        FlashLoanReceiver flashLoanReceiver = new FlashLoanReceiver(AAVE_POOL_ADDRESS);
-        
-        vm.stopBroadcast();
-        
-        console.log("FlashLoanReceiver deployed at:", address(flashLoanReceiver));
-        console.log("Owner:", flashLoanReceiver.owner());
-        console.log("Pool:", address(flashLoanReceiver.pool()));
-        
-        // Verify deployment
-        require(flashLoanReceiver.owner() == vm.addr(deployerPrivateKey), "Owner mismatch");
-        require(address(flashLoanReceiver.pool()) == AAVE_POOL_ADDRESS, "Pool mismatch");
-        
-        console.log("Deployment successful!");
-        console.log("Next steps:");
-        console.log("   1. Update script.py with contract address");
-        console.log("   2. Test flash loan functionality");
-        console.log("   3. Run arbitrage bot with flash loans enabled");
+/// @notice Deploys ArbExecutor to a local anvil (hermetic, or a fork of Base).
+/// @dev    Same policy as the bot's sender: anything but chain id 31337 is refused unless ARBBOT_LIVE holds the
+///         exact opt-in phrase from docs/SAFETY.md. Nothing in this repository sets it.
+///
+///         AAVE_POOL=0x... EXECUTOR_OWNER=<cold> EXECUTOR_OPERATOR=<bot key address> forge script script/Deploy.s.sol \
+///             --rpc-url http://127.0.0.1:8545 --private-key <anvil dev key> --broadcast
+contract Deploy is Script {
+    error RealNetworkRefused(uint256 chainId);
+    error NoPoolCode(address pool);
+
+    function run() external returns (ArbExecutor executor) {
+        return deploy(
+            vm.envAddress("AAVE_POOL"),
+            vm.envAddress("EXECUTOR_OWNER"),
+            vm.envOr("EXECUTOR_OPERATOR", address(0)),
+            vm.envOr("ARBBOT_LIVE", string(""))
+        );
     }
-} 
+
+    function deploy(address pool, address owner, address operator, string memory optIn)
+        public
+        returns (ArbExecutor executor)
+    {
+        bool optedIn = keccak256(bytes(optIn)) == keccak256("I_ACCEPT_REAL_FUNDS_RISK");
+        if (block.chainid != 31337 && !optedIn) revert RealNetworkRefused(block.chainid);
+        if (pool.code.length == 0) revert NoPoolCode(pool); // a typo here would brick the executor
+        vm.startBroadcast();
+        executor = new ArbExecutor(pool, owner, operator);
+        vm.stopBroadcast();
+        console2.log("ArbExecutor", address(executor));
+    }
+}
