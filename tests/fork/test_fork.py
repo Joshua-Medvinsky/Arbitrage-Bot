@@ -158,6 +158,25 @@ def test_induced_arbitrage_with_real_aave_and_routers(tmp_path) -> None:  # type
         assert delta == realized.get(sym, 0), f"{sym}: chain {delta} != db {realized.get(sym, 0)}"
 
 
+#: End of a real Base block where a gap between real pools was still open. Found by the historical backtest
+#: (docs/BACKTEST.md): in paper mode the engine reported would_execute here, best net about $0.14.
+HISTORY_BLOCK = 73_061_495
+
+
+def test_takes_a_real_gap_on_untouched_historical_state(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    """No whale, no setup: the market exactly as Base left it. The bot must find the gap, borrow from the real
+    Aave pool, trade through the real routers, and realise exactly what it predicted."""
+    r = run_induced_arb(  # type: ignore[arg-type]
+        RPC, HISTORY_BLOCK, tmp_path / "history.sqlite", dump_weth=0, only_tokens=("WETH", "USDC")
+    )
+    print("\n" + "\n".join(r.summary_lines()))
+    assert r.executed, "the engine did not take the gap that existed on this block"
+    for e in r.executed:
+        assert int(e["realized_profit"]) == int(e["predicted_profit"]) > 0
+        assert int(e["realized_net"]) > 0
+    assert sum(r.bot_deltas.values()) > 0
+
+
 def test_sender_never_signs_for_real_base(tmp_path) -> None:  # type: ignore[no-untyped-def]
     """Pointed straight at the real Base RPC, no non-live configuration may produce a signer."""
     from sim.anvil import DEV_KEYS
