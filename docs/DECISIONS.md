@@ -47,14 +47,14 @@ Each entry: context → options → choice → reason. Newest last.
 ## D9. No `anvil --optimism`; a constant L1 fee in hermetic runs
 - **Context:** the brief suggests `--optimism` so OP-stack gas behaves like Base.
 - **Evidence:** on anvil 1.5.1, `anvil --optimism` has **no code** at the GasPriceOracle predeploy `0x420…000F` (`eth_getCode` = `0x`), so `getL1Fee` cannot be called there anyway.
-- **Choice:** the bot decides at bootstrap whether the oracle exists. If it does (fork and paper: real Base state), every gas estimate adds `getL1Fee(unsignedTx)`. If not (hermetic), it adds the constant `ARBBOT_FALLBACK_L1_FEE_WEI` (default 2e10 wei). Mutation `cost_drop_l1_fee` proves the tests notice if the term is dropped.
+- **Choice:** the bot decides at bootstrap whether the oracle exists. If it does (fork and paper: real Base state), every gas estimate adds `getL1Fee(calldata)`. The transaction envelope (~100 bytes) is left out; the whole L1 fee is under 1% of a trade's cost at current prices. If not (hermetic), it adds the constant `ARBBOT_FALLBACK_L1_FEE_WEI` (default 2e10 wei). Mutation `cost_drop_l1_fee` proves the tests notice if the term is dropped.
 
 ## D10. Real Uniswap bytecode from npm, not committed
 - **Choice:** `sim/package.json` pins `@uniswap/v2-core`, `v2-periphery`, `v3-core`, `v3-periphery` and `swap-router-contracts`. `package-lock.json` is committed. `make setup` runs `npm ci` there, and `sim/deploy.py` deploys the official compiled artifacts.
 - **Reason:** the brief asks for real protocol bytecode. Committing build artifacts would reintroduce binaries.
 
 ## D11. Aerodrome only in fork mode; Slipstream not supported
-- **Context:** Aerodrome's contracts are a Foundry project with their own dependency tree, and they do not ship npm artifacts.
+- **Context:** Aerodrome's contracts are a Foundry project with their own dependency tree, and they do not ship npm artifacts. Building them from source for the hermetic chain was not attempted.
 - **Choice:** the hermetic market uses two Uniswap V2 deployments ("SushiV2", "UniV2B") and Uniswap V3. Aerodrome V2 (volatile and stable) is covered on the Base fork: doctor checks factory/router wiring, quote accuracy is tested against `pool.getAmountOut`, and the induced-arbitrage test dumps WETH on Aerodrome and arbitrages it against Uniswap V3 through the real Aave pool. Aerodrome Slipstream (concentrated liquidity) is not supported. Its pools are ignored.
 
 ## D12. Slippage: per-leg minimum plus `minProfit`; `race_lost` accepts either revert
@@ -64,7 +64,7 @@ Each entry: context → options → choice → reason. Newest last.
 ## D13. No backrunning; event-driven re-quoting; no Flashblocks
 - **Context:** Base has no public mempool (sequencer only), so the old backrun idea cannot work there.
 - **Choice:** each poll, the engine asks for the state-changing events of every tracked pool since the last block it processed, in one `eth_getLogs`. These are `Sync` for V2-style and Aerodrome pools, and `Swap`/`Mint`/`Burn` for V3. If any pool was touched, it refreshes pool state with one Multicall3 batch and re-evaluates only the cycles on touched pairs.
-- **Flashblocks** (200 ms preconfirmations) were not attempted. The free endpoints in the list are plain JSON-RPC, and the brief allows Flashblocks only on an endpoint verified to serve them. The bot therefore reacts to included blocks. That is fine for proving correctness, and a known limit for competing (`docs/SAFETY.md`, "What going live would take").
+- **Flashblocks** (200 ms preconfirmations) were not attempted, and no Flashblocks endpoint was probed. The free endpoints in the list are plain JSON-RPC, and the brief allows Flashblocks only on an endpoint verified to serve them. The bot therefore reacts to included blocks. That is fine for proving correctness, and a known limit for competing (`docs/SAFETY.md`, "What going live would take").
 - The bot only arbitrages state that is already on-chain. It never orders its transaction relative to someone else's pending transaction (no sandwiching or front-running).
 
 ## D14. Two-leg cycles only
@@ -110,15 +110,47 @@ Each entry: context → options → choice → reason. Newest last.
 
 ## D21. Size optimiser converges by tolerance
 - **Choice:** geometric then linear grid search over the real quote function, narrowing the bracket for up to 8 rounds. It stops when the bracket is within 1 ppm of the best size.
-- **Reason:** a fixed 4 rounds left about $0.003 versus brute force in the unit test. The tolerance rule makes the optimum provably close (`tests/unit/test_strategy.py` compares against brute force) without wasting quotes on easy cases.
+- **Reason:** a fixed 4 rounds left about $0.003 versus brute force in the unit test. The tolerance rule stops early on easy cases. 1 ppm is the width of the final size bracket; the tests require the resulting profit to be within 0.01% of brute force.
 
 ## D22. Layout differences from the sketch in the brief
 - `sim/scenario.py` (runner + scenario loader) instead of `sim/runner.py`. `dexes/uniswap_v2.py` covers every V2-like DEX. Registry loader `bot/arbbot/registry.py` with data in `bot/arbbot/registry/base.json`.
 - The hermetic deploy writes `registry-local.json` next to each run's database rather than into the package: runs are independent and parallel-safe, and nothing generated lands in the source tree. The bot reads it with the same `load_registry()` as `base.json`.
-- No `contracts/script/Deploy.s.sol`. Hermetic and fork deployments are done from Python (`sim/deploy.py`, `sim/fork.py`), the only places that deploy. A mainnet deployment script belongs with the live path, which is out of scope.
+- `contracts/script/Deploy.s.sol` exists for operators and refuses real networks without the opt-in phrase. The scenario and fork harnesses still deploy from Python (`sim/deploy.py`, `sim/fork.py`).
 
 ## D23. Tooling details
 - **httpx2** in the dev group: current Starlette's `TestClient` warns on `httpx` and supports `httpx2`.
 - **`forge lint`** covers production sources only. Tests cast bounded values on purpose, and `test/mocks/Malicious.sol` ignores return values on purpose, because it is the attacker.
 - **ruff** excludes the vendored submodules (`contracts/lib`).
 - **CI** (`.github/workflows/ci.yml`): `make verify` runs on every push and PR. The fork and paper tier runs on pushes, manual dispatch and a weekly schedule, but not on PRs, to be a polite client of free public RPCs and so a public RPC hiccup cannot block a PR.
+
+## D24. The bot signs with an operator key, not the owner's
+- **Context:** the adversarial review pointed out that `onlyOwner` forced the hot key to own the contract, so profits piled up on it and a thief could take everything.
+- **Choice:** `execute()` accepts the owner or an `operator` set at deployment. Everything else stays with the owner, and profit always goes to the owner.
+- **Trade-off:** 2,100 gas per trade for the extra storage read.
+
+## D25. A partly filled middle step reverts
+- **Context:** Uniswap V3 fills only part of a swap when liquidity runs out. The unsold rest stayed in the executor while the trade reported success.
+- **Choice:** revert with `InputNotFullySpent`. A few unusual trades that would still have been profitable are given up in exchange for "nothing is left behind" being true.
+
+## D26. Tests check against an independent oracle
+- **Context:** an audit made the engine ignore a whole token pair, start late and under-report gas by 10x. The scenarios still passed, because they compared the bot with its own records.
+- **Choice:** `sim/oracle.py` derives the profitable windows from the protocols' own quotes. Gas and net USD are compared with chain balances. Those three breaks are now mutations.
+
+## D27. What happens when the network misbehaves
+- Sent transactions are tracked by a locally computed hash. No answer counts as "maybe sent". After 300 blocks without a trace the transaction is `dropped`.
+- Every log query overlaps the previous one by 25 blocks (never reaching behind the first block the bot saw, which on a fork would hit the upstream RPC), and with several endpoints the serving node's head is checked first. This costs one extra call per poll.
+- A pair whose evaluation failed on an RPC error, whose simulation got no answer, or whose trade reverted is evaluated again on the next block.
+- Reorgs are not handled specially. Base's sequencer reorgs are rare, and `minProfit` protects a trade that lands on different state.
+
+## D28. USD values steer limits, not only the display
+- **Context:** the brief wants USD for display only.
+- **Choice:** profit is computed and enforced in the borrowed token's own units. USD, from on-chain pools, is used for the display **and** for limits people think about in dollars: minimum profit, size bounds, the liquidity floor, the live cap and the kill switch.
+- **Safeguard:** the price comes from the deeper of the direct pool and the route through WETH, so a dust pool cannot set it. Someone who moves a deep pool can still skew a limit for a moment, but never `minProfit`.
+
+## D29. Settings names and RPC throttling
+- `BASE_RPC_URL` and `BASE_RPC_URLS` work with or without the `ARBBOT_` prefix, from the environment or `.env`.
+- anvil's `--compute-units-per-second` is left at its default (330). Retries and backoff are set explicitly.
+
+## D30. An unreachable network is a failure
+- **Context:** `make e2e-fork` and `make paper` used to exit 0 when no endpoint was healthy, which CI showed as green. On macOS, `make` 3.81 also hid a failed pytest behind a passing `forge test`.
+- **Choice:** both now fail.
