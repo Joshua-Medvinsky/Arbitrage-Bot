@@ -11,6 +11,7 @@ const TONE: Record<string, Tone> = {
   pending: "warning",
   rejected: "neutral",
   reverted: "critical",
+  dropped: "serious",
 };
 /** "A->B on X | B->A on Y" -> one line per leg, with arrows that cannot break across lines. */
 export function Route({ route }: { route: string | null }) {

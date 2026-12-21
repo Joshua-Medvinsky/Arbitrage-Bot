@@ -58,7 +58,7 @@ export interface Execution {
   ts: number;
   tx_hash: string;
   block: number | null;
-  status: "pending" | "success" | "reverted";
+  status: "pending" | "success" | "reverted" | "dropped";
   route: string | null;
   borrow_symbol: string;
   borrow_decimals: number;
